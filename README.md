@@ -1,7 +1,6 @@
 # Route LMS --- Project Requirements
 
-**Source of truth:** `Route LMS — Spring Boot Final Project.pdf` (17
-pages).\
+**Source of truth:** `Route LMS — Spring Boot Final Project.pdf`\
 **Repository:**
 https://github.com/Mahmoud-Gamal11/Route-Final-Project-LMS\
 **Status:** Requirements analysis; no implementation is considered
