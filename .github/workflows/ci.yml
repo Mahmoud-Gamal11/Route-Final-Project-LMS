@@ -19,6 +19,8 @@ jobs:
       - name: Build and Test lms-service
         working-directory: lms-service
         run: mvn clean test -B
+      - name: Build lms-service Docker image
+        run: docker build -t route-lms-service:ci ./lms-service
 
   build-notification-service:
     runs-on: ubuntu-latest
@@ -32,3 +34,5 @@ jobs:
       - name: Build and Test notification-service
         working-directory: notification-service
         run: mvn clean test -B
+      - name: Build notification-service Docker image
+        run: docker build -t route-notification-service:ci ./notification-service

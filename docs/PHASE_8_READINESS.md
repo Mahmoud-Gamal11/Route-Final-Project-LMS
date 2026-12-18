@@ -1,0 +1,69 @@
+# Phase 8 Readiness & Implementation Plan
+
+**Target Phase:** Phase 8 — Assignments, Submissions & Grading  
+**Prerequisite Baseline:** Phases 1–7 verified (`lms-service`: 120 passing tests; `notification-service`: 3 passing tests)
+
+---
+
+## 1. Existing Scaffolding (Verified — Preserve As-Is)
+
+### Entities & Enums (`lms-service`)
+- `com.route.lms.assignment.entity.Assignment` (`assignments` table: `id`, `cohort`, `title`, `description` `@Lob`, `maxScore`, `dueAt`, `latePolicy`, `penaltyPercent`, `submissions`)
+- `com.route.lms.assignment.entity.LatePolicy` (`REJECT_LATE`, `FIXED_PENALTY`)
+- `com.route.lms.submission.entity.Submission` (`submissions` table: `id`, `assignment`, `student`, `content` `@Lob`, `submittedAt`, `late` with `NumericBooleanConverter`, `score`, `finalScore`, `feedback` `@Lob`, `status`)
+- `com.route.lms.submission.entity.SubmissionStatus` (`SUBMITTED`, `GRADED`)
+
+### Repositories (`lms-service`)
+- `com.route.lms.assignment.repository.AssignmentRepository` (`JpaRepository<Assignment, Long>`)
+- `com.route.lms.submission.repository.SubmissionRepository` (`JpaRepository<Submission, Long>`)
+
+### Database Schema (`database/init/02-lms-schema.sql`)
+- `assignments` table with `fk_assignments_cohort`, `chk_assignments_max_score`, `chk_assignments_late_policy`, `chk_assignments_penalty` (`0..50`)
+- `submissions` table with `fk_submissions_assignment`, `fk_submissions_student`, `uq_submissions_assign_student` (`UNIQUE (assignment_id, student_id)`), `chk_submissions_is_late`, `chk_submissions_status`
+
+---
+
+## 2. Still Missing (To Implement in Phase 8)
+
+- Assignment request/response DTOs, `AssignmentService`, `AssignmentController` (`POST /api/v1/cohorts/{id}/assignments`, course instructor authorization).
+- Submission request/response DTOs, `SubmissionService`, `SubmissionController`:
+  - `POST /api/v1/assignments/{id}/submissions` (active cohort enrollment, one submission per student/assignment -> `409`).
+  - `PUT /api/v1/submissions/{id}/grade` (course instructor only, score `0..maxScore`, feedback, `finalScore`).
+  - `GET /api/v1/submissions/{id}` (author student, course instructor, or `ADMIN`; **return `404` to anyone else** to hide existence).
+- Late submission Strategy & Factory patterns:
+  - `LatePolicyStrategy` interface
+  - `RejectLatePolicy` (`@Component("rejectLatePolicy")` -> `422 DEADLINE_PASSED` when late)
+  - `FixedPenaltyPolicy` (`@Component("fixedPenaltyPolicy")` -> accepts late submission with `late = true`)
+  - `LatePolicyFactory` using `@Qualifier` injection (zero `if`/`switch` on policy inside `SubmissionService`)
+- `GradeCalculator` (pure Java service/component using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, Java Streams, missing submissions count as `0`).
+- `SubmissionGraded` application event published on grading.
+- Unit, TDD, `@WebMvcTest`, and integration tests.
+
+---
+
+## 3. Phase 8 Subphase Execution Plan
+
+### Phase 8.1 — GradeCalculator (TDD)
+1. **Commit 1 (Red):** Write `GradeCalculatorTest` covering:
+   - All assignments graded with no penalty.
+   - Missing submissions counted as `0`.
+   - Late submission with `FIXED_PENALTY` reflected in `finalScore`.
+   - Rounding edge cases (`BigDecimal`, scale `2`, `RoundingMode.HALF_UP`).
+   - Cohort with zero assignments (safe `0.00` return, no division by zero).
+2. **Commit 2 (Green):** Implement `GradeCalculator` using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, and Java Streams, and verify all tests pass.
+
+### Phase 8.2 — Assignment Management
+- Create `CreateAssignmentRequest` (validating `title`, `description`, `maxScore > 0`, `dueAt`, `latePolicy`, and `penaltyPercent` required `0..50` when `FIXED_PENALTY`) and `AssignmentResponse`.
+- Implement `AssignmentService` + `AssignmentController` (`POST /api/v1/cohorts/{id}/assignments`), enforcing that only the **course's instructor** (not arbitrary instructors) can create assignments.
+- Acceptance: `AssignmentServiceTest` + `AssignmentControllerTest` (`400`, `401`, `403`, `404`, `201`).
+
+### Phase 8.3 — Submission Management (Strategy + Factory)
+- Implement `LatePolicyStrategy`, `RejectLatePolicy`, `FixedPenaltyPolicy`, and `LatePolicyFactory` with `@Qualifier`.
+- Implement `SubmissionService.submit` enforcing active enrollment in the assignment's cohort, uniqueness (`409`), and delegating late handling to `LatePolicyFactory` with no `if`/`switch` on policy in `SubmissionService`.
+- Implement `POST /api/v1/assignments/{id}/submissions`.
+- Acceptance: `LatePolicyStrategyTest` + `SubmissionServiceTest` + `SubmissionControllerTest`.
+
+### Phase 8.4 — Grading & Existence-Hiding Authorization
+- Implement `PUT /api/v1/submissions/{id}/grade` (course instructor only; validates `0 <= score <= maxScore`; computes `finalScore = score * (100 - penaltyPercent) / 100` when late under `FIXED_PENALTY`; sets status `GRADED`; publishes `SubmissionGraded`).
+- Implement `GET /api/v1/submissions/{id}` (author student, course instructor, or `ADMIN`; **all other authenticated users receive `404`**).
+- Acceptance: Full unit, `@WebMvcTest`, and integration test pass, followed by `mvn clean test` on both services and push to `main`.

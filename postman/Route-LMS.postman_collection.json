@@ -1,0 +1,225 @@
+{
+  "info": {
+    "name": "Route LMS API",
+    "description": "Postman collection for Route LMS (lms-service:8080 and notification-service:8081).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "1. Authentication & Users (lms-service)",
+      "item": [
+        {
+          "name": "Register Student",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Ahmed Mohamed\",\n  \"email\": \"ahmed.postman@example.com\",\n  \"password\": \"StrongPassword123\",\n  \"phone\": \"01012345678\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "Login (Auto-saves accessToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const json = pm.response.json();",
+                  "    if (json.data && json.data.accessToken) {",
+                  "        pm.environment.set('accessToken', json.data.accessToken);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@route.com\",\n  \"password\": \"RoutePass123\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User Profile",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/users/me"
+          }
+        },
+        {
+          "name": "Create Instructor (ADMIN)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Dr. Mona Ali\",\n  \"email\": \"mona.ali@route.com\",\n  \"password\": \"Instructor123\",\n  \"phone\": \"01012345678\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/users/instructors"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Course Catalog (lms-service)",
+      "item": [
+        {
+          "name": "Create Course (INSTRUCTOR / ADMIN)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Docker & Kubernetes Basics\",\n  \"description\": \"Containerization and orchestration fundamentals.\",\n  \"level\": \"INTERMEDIATE\",\n  \"tags\": [\"docker\", \"devops\"]\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/courses"
+          }
+        },
+        {
+          "name": "Add Lesson to Course",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Lesson 1: Containers\",\n  \"content\": \"Introduction to OCI containers.\",\n  \"orderIndex\": 1,\n  \"durationMinutes\": 30\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/lessons"
+          }
+        },
+        {
+          "name": "Publish Course",
+          "request": {
+            "method": "PATCH",
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/publish"
+          }
+        },
+        {
+          "name": "List Published Courses",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/courses?page=0&size=10&sort=newest"
+          }
+        },
+        {
+          "name": "Get Course Details",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Cohorts, Enrollment & Lesson Progress (lms-service)",
+      "item": [
+        {
+          "name": "Open Cohort (ADMIN)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"courseId\": 1,\n  \"name\": \"Spring Boot - Mar 2027\",\n  \"startDate\": \"2027-03-01\",\n  \"endDate\": \"2027-05-01\",\n  \"capacity\": 30\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts"
+          }
+        },
+        {
+          "name": "Change Cohort Status (ADMIN)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_PROGRESS\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/status"
+          }
+        },
+        {
+          "name": "Enroll in Cohort (STUDENT)",
+          "request": {
+            "method": "POST",
+            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/enrollments"
+          }
+        },
+        {
+          "name": "My Enrollments (STUDENT)",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/enrollments/me"
+          }
+        },
+        {
+          "name": "Complete Lesson (STUDENT)",
+          "request": {
+            "method": "POST",
+            "url": "{{lmsBaseUrl}}/api/v1/enrollments/{{enrollmentId}}/lessons/{{lessonId}}/complete"
+          }
+        },
+        {
+          "name": "Cohort Roster (ADMIN / Instructor)",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/enrollments?page=0&size=10"
+          }
+        },
+        {
+          "name": "Withdraw Enrollment (STUDENT)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{lmsBaseUrl}}/api/v1/enrollments/{{enrollmentId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Notifications (notification-service)",
+      "item": [
+        {
+          "name": "My Notifications",
+          "request": {
+            "method": "GET",
+            "url": "{{notifyBaseUrl}}/api/v1/notifications?unreadOnly=false&page=0&size=10"
+          }
+        },
+        {
+          "name": "Unread Count",
+          "request": {
+            "method": "GET",
+            "url": "{{notifyBaseUrl}}/api/v1/notifications/unread-count"
+          }
+        },
+        {
+          "name": "Mark Notification as Read",
+          "request": {
+            "method": "PATCH",
+            "url": "{{notifyBaseUrl}}/api/v1/notifications/{{notificationId}}/read"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. [Planned - Phase 8+] Assignments & Grading (Not Yet Implemented)",
+      "item": []
+    }
+  ]
+}

@@ -86,3 +86,11 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **No schema changes.** Uses existing `lesson_progress` table with `uq_progress_enrollment_lesson` (`UNIQUE (enrollment_id, lesson_id)`). `ddl-auto=validate` unchanged.
 - **Idempotency & Concurrency:** `LessonProgressService.completeLesson` checks `findByEnrollmentIdAndLessonId` first, then saves via `saveAndFlush` outside a rollback-marked outer transaction; any concurrent `DataIntegrityViolationException` from `uq_progress_enrollment_lesson` is caught and resolved by fetching the committed row, returning HTTP `200 OK` with the single record.
 - **My Enrollments Progress (N+1-Free):** `EnrollmentService.getMyEnrollments` replaces the `0` placeholder using two grouped count queries (`LessonProgressRepository.countCompletedByEnrollmentIds` and `LessonRepository.countByCourseIds`) and `Math.round((completed * 100.0) / total)` (returning `0` when a course has 0 lessons).
+
+---
+
+## 7. Pre-Phase 8 Alignment
+
+- **Dockerfiles:** Updated `lms-service/Dockerfile` and `notification-service/Dockerfile` runtime stages to run as non-root user `app` (`addgroup -S app && adduser -S app -G app`, `USER app`).
+- **GitHub Actions CI:** Updated `.github/workflows/ci.yml` to build both `route-lms-service:ci` and `route-notification-service:ci` Docker images in addition to `mvn clean test -B`.
+- **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/PRE_PHASE_8_AUDIT.md` and `docs/PHASE_8_READINESS.md`, and created Postman collection + environment under `postman/`.
