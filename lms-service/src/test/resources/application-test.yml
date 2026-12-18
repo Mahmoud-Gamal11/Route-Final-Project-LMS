@@ -1,0 +1,34 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:lmstest;MODE=Oracle;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+        generate_statistics: true
+
+  # Tests only: no Redis server is available in the unit-test JVM, so an in-memory
+  # cache manager exercises the same @Cacheable/@CacheEvict annotations and keys.
+  # Runtime profiles (dev/prod) keep spring-boot-starter-data-redis as the cache store.
+  cache:
+    type: simple
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+app:
+  security:
+    jwt:
+      secret: dGVzdC1zZWNyZXQta2V5LWZvci1qd3QtdmFsaWRhdGlvbi1tdXN0LWJlLTI1Ni1iaXRzLWxvbmc=
+      access-expiration-ms: 3600000
+  notification:
+    base-url: http://localhost:8081
+    internal-api-key: test-internal-key

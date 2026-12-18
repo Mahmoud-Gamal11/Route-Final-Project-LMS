@@ -1,0 +1,24 @@
+spring:
+  datasource:
+    url: ${LMS_DB_URL}
+    username: ${LMS_DB_USER}
+    password: ${LMS_DB_PASSWORD}
+  jpa:
+    show-sql: false
+
+app:
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+  notification:
+    internal-api-key: ${INTERNAL_API_KEY}
+
+springdoc:
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    root: WARN
+    com.route.lms: INFO
+    org.hibernate.SQL: WARN

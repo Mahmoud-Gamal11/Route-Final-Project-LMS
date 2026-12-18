@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    password: ${NOTIFY_DB_PASSWORD:ChangeMeNotifyPassword123}
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+app:
+  security:
+    jwt:
+      secret: ${JWT_SECRET:Y2hhbmdlLXRoaXMtdG8tYS1zZWN1cmUtMjU2LWJpdC1iYXNlNjQtc2VjcmV0LWtleS1mb3ItZGV2LW9ubHk=}
+    internal-api-key: ${INTERNAL_API_KEY:change-me-internal-api-key-dev}
+
+logging:
+  level:
+    root: INFO
+    com.route.notification: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.springframework.security: INFO

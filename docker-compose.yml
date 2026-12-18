@@ -1,0 +1,90 @@
+services:
+  oracle-db:
+    image: gvenzl/oracle-free:23-slim-faststart
+    container_name: route-lms-oracle
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_SYS_PASSWORD:?ORACLE_SYS_PASSWORD is required}
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+      - ./database/init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 45s
+    networks:
+      - route-lms-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: route-lms-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - route-lms-net
+
+  lms-service:
+    build:
+      context: ./lms-service
+      dockerfile: Dockerfile
+    container_name: route-lms-service
+    ports:
+      - "${LMS_PORT:-8080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      LMS_DB_URL: jdbc:oracle:thin:@//oracle-db:1521/${ORACLE_PDB:-FREEPDB1}
+      LMS_DB_USER: ${LMS_DB_USER:-lms}
+      LMS_DB_PASSWORD: ${LMS_DB_PASSWORD:?LMS_DB_PASSWORD is required}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_ACCESS_EXPIRATION_MS: ${JWT_ACCESS_EXPIRATION_MS:-3600000}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is required}
+      NOTIFICATION_SERVICE_URL: http://notification-service:8081
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - route-lms-net
+
+  notification-service:
+    build:
+      context: ./notification-service
+      dockerfile: Dockerfile
+    container_name: route-notification-service
+    ports:
+      - "${NOTIFICATION_PORT:-8081}:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      NOTIFY_DB_URL: jdbc:oracle:thin:@//oracle-db:1521/${ORACLE_PDB:-FREEPDB1}
+      NOTIFY_DB_USER: ${NOTIFY_DB_USER:-notify}
+      NOTIFY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:?NOTIFY_DB_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?INTERNAL_API_KEY is required}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+    networks:
+      - route-lms-net
+
+volumes:
+  oracle_data:
+  redis_data:
+
+networks:
+  route-lms-net:
+    driver: bridge

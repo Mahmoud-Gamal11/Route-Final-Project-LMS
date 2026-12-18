@@ -1,0 +1,88 @@
+# Route LMS — Implementation Notes
+
+This document records technical decisions, Oracle compatibility adjustments, and deviations from the initial Class Diagram / ERD discovered during Phase 3 implementation. These notes will be used to synchronize the final UML diagrams and ERD after implementation.
+
+---
+
+## 1. Oracle Database & Hibernate Compatibility Decisions
+
+### 1.1 Boolean Column Mapping (`NUMBER(1)` vs Oracle Native `BOOLEAN`)
+- **Context:** Oracle AI Database 23ai/26ai supports native SQL `BOOLEAN`, and the requirements table lists `boolean -> BOOLEAN`.
+- **Decision:** Mapped `Submission.late` (`is_late`) and `Notification.read` (`is_read`) to `NUMBER(1) DEFAULT 0 NOT NULL CHECK (... IN (0, 1))` in SQL, and `Boolean` in JPA entities with `@Convert(converter = org.hibernate.type.NumericBooleanConverter.class)`.
+- **Reason:** Against Oracle Database 23.26 (`26ai Free`), Hibernate 6.6 `OracleDialect` with `ddl-auto=validate` expects native `BOOLEAN` (`Types#BOOLEAN`) for bare `Boolean` fields; adding `NumericBooleanConverter` aligns Hibernate validation with `NUMBER(1)` in both live Oracle 23ai/26ai and H2 test mode.
+
+### 1.2 Oracle Reserved Keywords Avoided in Column Names
+- `courses.course_level`: Used `course_level` instead of `level` because `LEVEL` is a reserved keyword in Oracle SQL (used in hierarchical `CONNECT BY` queries).
+- `notifications.is_read`: Used `is_read` instead of `read` to avoid SQL reserved-word conflicts; Java field remains `read`.
+- `submissions.is_late`: Used `is_late` in SQL; Java field remains `late`.
+
+### 1.3 Database Initialization & Docker Credentials
+- **Source of truth:** `database/init/` (`01-create-users.sql`, `02-lms-schema.sql`, `03-notification-schema.sql`, `04-report-view.sql`). Hibernate `ddl-auto` is strictly `validate`.
+- **Docker Image:** `docker-compose.yml` uses `gvenzl/oracle-free:23-slim-faststart` (Oracle Database 23ai Free). Note that this container image is 23ai Free, not 26ai Free, and any local 26ai differences should be verified separately.
+- **Credential Alignment:** `01-create-users.sql` uses the same development passwords as `.env.example` (`ChangeMeLmsPassword123` / `ChangeMeNotifyPassword123`) so Docker Compose environment variables match initialized Oracle users. Rotate these before any non-local deployment.
+
+---
+
+## 2. Architecture & Domain Scope Decisions
+
+### 2.1 Strict Microservice & Schema Isolation
+- `lms-service` (port `8080`, Oracle schema `LMS`) and `notification-service` (port `8081`, Oracle schema `NOTIFY`) share no Java modules, no JPA entities, and no repositories.
+- `Notification.userId` is a plain `Long` scalar column with no foreign key to `lms.users` and no cross-schema privileges.
+
+### 2.2 Deferred Bonus Attributes / Entities
+- **Bonus 2 (`RefreshToken`)**: Excluded from Phase 3 core 10-entity foundation; will be added when full authentication/refresh-token endpoints are implemented if Bonus 2 is enabled.
+- **Bonus 5 (`Cohort.version`)**: Excluded from Phase 3 core foundation; can be added later with `@Version` and an `ALTER TABLE cohorts ADD version NUMBER(19)`.
+- **Bonus 4 (`Submission.aiFeedbackDraft`)**: Excluded from Phase 3 core foundation.
+
+### 2.3 Notification Event Contract
+- `NotificationService` and `NotificationController` (`GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count`, `PATCH /api/v1/notifications/{id}/read`) plus `InternalKeyFilter` and `JwtAuthenticationFilter` are in place.
+- The internal event ingestion endpoint (`POST /internal/notifications`) and `lms-service` HTTP event publisher will be added once both services' event contracts are finalized in the integration phase.
+
+---
+
+## 3. Phase 4 — Authentication, JWT Security & User Management
+
+### 3.1 In-Memory Login Lockout (`LoginAttemptService`)
+- Implemented `LoginAttemptService` using a thread-safe `ConcurrentHashMap` with atomic `compute` / `computeIfPresent` updates and an injectable `java.time.Clock` bean (`Clock.systemUTC()`).
+- Tracks normalized (trimmed, lowercased) email addresses: 5 failed attempts within 15 minutes lock the account for 15 minutes (HTTP `429 TOO_MANY_REQUESTS`). Successful login clears the counter, and expired lockouts are cleared automatically.
+- **Limitation:** This is an in-memory implementation; lockout counters reset when `lms-service` restarts and are not shared across multiple application instances.
+
+### 3.2 Authentication & User Endpoints
+- `POST /api/v1/auth/register` (public): Validates input (`@EgyptianMobile`, password complexity), hashes password with BCrypt, enforces `Role.STUDENT`, returns HTTP `201`, and rejects duplicate emails with HTTP `409`.
+- `POST /api/v1/auth/login` (public): Authenticates via `AuthenticationManager` / `CustomUserDetailsService`, enforces `LoginAttemptService` lockout, returns a 60-minute signed JWT (`app.security.jwt.access-expiration-ms=3600000`), and returns identical `401` messages for unknown email or invalid password.
+- `GET /api/v1/users/me` (authenticated): Reads principal from `SecurityContext` and returns `UserResponse` without password.
+- `POST /api/v1/users/instructors` (`@PreAuthorize("hasRole('ADMIN')")`): Creates an `INSTRUCTOR` account with BCrypt-hashed password and returns HTTP `201`.
+
+### 3.3 JWT Filter & Error Handling
+- `JwtAuthenticationFilter` trims Bearer tokens and catches `JwtException`, `UsernameNotFoundException`, and `IllegalArgumentException` so invalid/expired/malformed tokens clear the `SecurityContext` and delegate to `RestAuthenticationEntryPoint` (`401`) instead of throwing unhandled exceptions.
+- `GlobalExceptionHandler` handles `TooManyRequestsException` with HTTP `429` using the standard `ErrorResponse` JSON format.
+
+---
+
+## 4. Phase 5 — Course Catalog
+
+- **No schema changes.** Existing `courses`, `tags`, `course_tags`, `lessons` tables and `uq_lessons_course_order` are used as-is; `ddl-auto=validate` unchanged.
+- **Visibility:** all course routes require JWT (assignment: "all routes require JWT unless explicitly marked public"; course routes are not marked public). Non-published course details return `404` to anyone except the owner instructor or ADMIN.
+- **ADMIN-created courses:** the ADMIN becomes the course's `instructor` (assignment: "its instructor is the logged-in user"). This deviates from the ERD note "instructor must have role INSTRUCTOR"; revisit if the grader expects ADMIN to pass an `instructorId`.
+- **Cache placement:** `@Cacheable` lives in `CourseCacheService` (separate bean) so calls go through the Spring proxy. Eviction uses the identical `key = "#id"`.
+- **Test cache manager:** `application-test.yml` sets `spring.cache.type=simple` because no Redis server is available in the unit-test JVM. dev/prod still use Redis. Live Redis behavior (serialization of `CourseDetailsResponse`, TTL) is **not yet verified**.
+- **Title search:** `LIKE` uses an explicit escape character `\` and escapes `%`/`_` in user input. Without an explicit escape, Hibernate's H2 dialect emitted `escape ''`, which H2 in Oracle mode treats as NULL, so every search matched nothing.
+- **N+1 evidence** (H2, from `CourseQueryAndCacheIntegrationTest`): `docs/evidence/n-plus-1-sql.log`.
+
+---
+
+## 5. Phase 6 — Cohorts & Enrollment
+
+- **No schema changes.** Uses existing `cohorts` (`chk_cohorts_dates`, `chk_cohorts_capacity`, `chk_cohorts_status`) and `enrollments` (`uq_enrollments_student_cohort`, `idx_enrollments_cohort_status`). `ddl-auto=validate` unchanged.
+- **Cohort Roster Security:** Added `GET /api/v1/admin/cohorts/*/enrollments` (`hasAnyRole("ADMIN", "INSTRUCTOR")`) before `/api/v1/admin/**` (`hasRole("ADMIN")`) in `SecurityConfig` so owning instructors can access their cohort roster, while `EnrollmentService` enforces course ownership.
+- **Atomic Enrollment & Re-enrollment:** `EnrollmentService.enroll` runs in a single `@Transactional` method checking Rule 1 (`COHORT_NOT_OPEN`), Rule 2 (`ALREADY_ENROLLED`), Rule 3 (`PREREQUISITE_NOT_MET`), and Rule 4 (`COHORT_FULL`) in exact order. A `WITHDRAWN` enrollment is reactivated on re-enrollment to respect `uq_enrollments_student_cohort`, and `DataIntegrityViolationException` is translated to `409 ALREADY_ENROLLED`.
+- **Observer Pattern:** `EnrollmentService` publishes `EnrollmentConfirmed` via `ApplicationEventPublisher`; `EnrollmentConfirmedListener` logs a welcome message via `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)`.
+- **My Enrollments Progress:** `MyEnrollmentResponse.progressPercentage` returns `0` as a temporary placeholder until Phase 7 (Lesson Progress) is implemented.
+
+---
+
+## 6. Phase 7 — Lesson Progress
+
+- **No schema changes.** Uses existing `lesson_progress` table with `uq_progress_enrollment_lesson` (`UNIQUE (enrollment_id, lesson_id)`). `ddl-auto=validate` unchanged.
+- **Idempotency & Concurrency:** `LessonProgressService.completeLesson` checks `findByEnrollmentIdAndLessonId` first, then saves via `saveAndFlush` outside a rollback-marked outer transaction; any concurrent `DataIntegrityViolationException` from `uq_progress_enrollment_lesson` is caught and resolved by fetching the committed row, returning HTTP `200 OK` with the single record.
+- **My Enrollments Progress (N+1-Free):** `EnrollmentService.getMyEnrollments` replaces the `0` placeholder using two grouped count queries (`LessonProgressRepository.countCompletedByEnrollmentIds` and `LessonRepository.countByCourseIds`) and `Math.round((completed * 100.0) / total)` (returning `0` when a course has 0 lessons).

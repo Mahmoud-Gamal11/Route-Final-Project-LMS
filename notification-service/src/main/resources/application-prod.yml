@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: ${NOTIFY_DB_URL}
+    username: ${NOTIFY_DB_USER}
+    password: ${NOTIFY_DB_PASSWORD}
+  jpa:
+    show-sql: false
+
+app:
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+    internal-api-key: ${INTERNAL_API_KEY}
+
+springdoc:
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    root: WARN
+    com.route.notification: INFO
+    org.hibernate.SQL: WARN
