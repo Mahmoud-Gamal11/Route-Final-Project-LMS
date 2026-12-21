@@ -372,6 +372,117 @@
           }
         }
       ]
+    },
+    {
+      "name": "9. Submission Management",
+      "item": [
+        {
+          "name": "Submit On-Time — REJECT_LATE (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"https://github.com/student/route-lms-assignment-solution\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/assignments/{{assignmentId}}/submissions",
+            "description": "ACTIVE enrolled STUDENT only. On-time submission under REJECT_LATE returns 201 with late=false."
+          }
+        },
+        {
+          "name": "Submit Late — REJECT_LATE (Expected 422 DEADLINE_PASSED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Late submission attempt after dueAt\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/assignments/{{assignmentId}}/submissions",
+            "description": "Submitting after assignment.dueAt when latePolicy=REJECT_LATE returns 422 with error code DEADLINE_PASSED."
+          }
+        },
+        {
+          "name": "Submit Late — FIXED_PENALTY (201 with late=true)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Late submission accepted under FIXED_PENALTY\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/assignments/{{assignmentId}}/submissions",
+            "description": "Submitting after assignment.dueAt when latePolicy=FIXED_PENALTY returns 201 with late=true (penalty applied during Phase 8.4 grading)."
+          }
+        },
+        {
+          "name": "Duplicate Submission (Expected 409 DUPLICATE_SUBMISSION)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Second submission attempt for same assignment\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/assignments/{{assignmentId}}/submissions",
+            "description": "Second submission by the same student for the same assignment returns 409 Conflict (DUPLICATE_SUBMISSION)."
+          }
+        },
+        {
+          "name": "Submit Without ACTIVE Enrollment (Expected 403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Submission by non-enrolled or WITHDRAWN student\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/assignments/{{assignmentId}}/submissions",
+            "description": "Student without ACTIVE enrollment in the assignment's cohort receives 403 Forbidden."
+          }
+        },
+        {
+          "name": "View Own Submission (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/submissions/{{submissionId}}",
+            "description": "Author STUDENT, owning course INSTRUCTOR, or ADMIN receives 200 OK with SubmissionResponse."
+          }
+        },
+        {
+          "name": "View Another Student's Submission (Expected 404 Existence-Hiding)",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/submissions/{{submissionId}}",
+            "description": "Any unauthorized authenticated user receives 404 Not Found (SUBMISSION_NOT_FOUND) to hide submission existence."
+          }
+        }
+      ]
     }
   ]
 }
