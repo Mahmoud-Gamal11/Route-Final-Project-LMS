@@ -95,3 +95,15 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **GitHub Actions CI:** Updated `.github/workflows/ci.yml` to build both `route-lms-service:ci` and `route-notification-service:ci` Docker images in addition to `mvn clean test -B`.
 - **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/PRE_PHASE_8_AUDIT.md`, `docs/PRE_PHASE_8_COMPLETION_REPORT.md`, and `docs/PHASE_8_READINESS.md`, and created a 7-folder Postman collection + environment under `postman/`.
 - **AOP Cross-Cutting Logging:** Implemented `SlowServiceMethodAspect` (`> 500 ms` threshold) with unit tests (`SlowServiceMethodAspectTest`).
+
+---
+
+## 8. Phase 8.1 — GradeCalculator (TDD)
+
+- **Purpose & Formula:** Implemented `GradeCalculator` (`lms-service/src/main/java/com/route/lms/submission/service/GradeCalculator.java`) as a pure Java 21 domain calculation class with zero Spring, JPA, HTTP, or database dependencies. Calculates `(sum(student finalScores) / sum(all cohort assignment maxScores)) * 100` using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, and Java Streams (`BigDecimal` division uses intermediate precision scale `10` before scaling to `2` with `RoundingMode.HALF_UP`).
+- **Missing & Unreviewed Submissions:** Assignments without a submission for the target student — as well as unreviewed/ungraded submissions (`status != SubmissionStatus.GRADED` or `finalScore == null`) — contribute `0` to the numerator while their assignment's `maxScore` remains in the denominator. Late submissions use `finalScore` (post-penalty), never raw `score`.
+- **Empty Cohort Handling:** If a cohort has no assignments, `calculateFinalGrade` safely returns `0.00` (scale `2`) without division by zero.
+- **TDD Git History (Branch `feature/phase-8.1-grade-calculator`):**
+  1. Failing tests committed first (`8a2b6b3`): `test(phase-8.1): add failing GradeCalculator tests` (`lms-service/src/test/java/com/route/lms/submission/service/GradeCalculatorTest.java`, 12 unit tests).
+  2. Implementation committed second (`6009e3a`): `feat(phase-8.1): implement BigDecimal GradeCalculator`.
+- **Verification:** `GradeCalculatorTest` (12/12 passing), full `lms-service` regression suite (134/134 passing), and `notification-service` regression suite (3/3 passing). Phases 8.2–8.4 remain intentionally unimplemented.
