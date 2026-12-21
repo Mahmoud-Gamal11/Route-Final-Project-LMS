@@ -35,7 +35,13 @@ public class GradeCalculator {
         if (studentId == null) {
             throw new IllegalArgumentException("Student ID must not be null");
         }
-        if (cohortAssignments == null || cohortAssignments.isEmpty()) {
+        if (cohortAssignments == null) {
+            throw new IllegalArgumentException("Cohort assignments must not be null");
+        }
+        if (submissions == null) {
+            throw new IllegalArgumentException("Submissions must not be null");
+        }
+        if (cohortAssignments.isEmpty()) {
             return ZERO_GRADE;
         }
 
@@ -57,9 +63,7 @@ public class GradeCalculator {
             return ZERO_GRADE;
         }
 
-        List<Submission> safeSubmissions = submissions == null ? List.of() : submissions;
-
-        Map<Long, BigDecimal> gradedScoresByAssignment = safeSubmissions.stream()
+        Map<Long, BigDecimal> gradedScoresByAssignment = submissions.stream()
                 .filter(Objects::nonNull)
                 .filter(s -> s.getStudent() != null && studentId.equals(s.getStudent().getId()))
                 .filter(s -> s.getAssignment() != null && assignmentsById.containsKey(s.getAssignment().getId()))
