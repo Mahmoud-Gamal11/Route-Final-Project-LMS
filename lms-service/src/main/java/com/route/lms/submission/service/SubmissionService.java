@@ -2,14 +2,17 @@ package com.route.lms.submission.service;
 
 import com.route.lms.assignment.entity.Assignment;
 import com.route.lms.assignment.repository.AssignmentRepository;
+import com.route.lms.common.exception.BusinessRuleException;
 import com.route.lms.common.exception.ConflictException;
 import com.route.lms.common.exception.ResourceNotFoundException;
 import com.route.lms.enrollment.entity.EnrollmentStatus;
 import com.route.lms.enrollment.repository.EnrollmentRepository;
 import com.route.lms.submission.dto.CreateSubmissionRequest;
+import com.route.lms.submission.dto.GradeSubmissionRequest;
 import com.route.lms.submission.dto.SubmissionResponse;
 import com.route.lms.submission.entity.Submission;
 import com.route.lms.submission.entity.SubmissionStatus;
+import com.route.lms.submission.event.SubmissionGraded;
 import com.route.lms.submission.policy.LatePolicyStrategy;
 import com.route.lms.submission.policy.LatePolicyStrategyFactory;
 import com.route.lms.submission.repository.SubmissionRepository;
@@ -19,11 +22,14 @@ import com.route.lms.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -41,6 +47,7 @@ public class SubmissionService {
     private final EnrollmentRepository enrollmentRepository;
     private final UserRepository userRepository;
     private final LatePolicyStrategyFactory latePolicyStrategyFactory;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     @Transactional
@@ -113,6 +120,72 @@ public class SubmissionService {
         }
 
         return toResponse(submission);
+    }
+
+    @Transactional
+    public SubmissionResponse gradeSubmission(
+            Long submissionId,
+            GradeSubmissionRequest request,
+            String instructorEmail
+    ) {
+        Submission submission = submissionRepository.findByIdWithDetails(submissionId)
+                .orElseThrow(() -> new ResourceNotFoundException("SUBMISSION_NOT_FOUND", "Submission not found"));
+
+        User currentUser = loadUserByEmail(instructorEmail);
+        if (currentUser.getRole() != Role.INSTRUCTOR) {
+            throw new AccessDeniedException("Only an INSTRUCTOR can grade submissions");
+        }
+
+        User courseInstructor = resolveCourseInstructor(submission);
+        if (courseInstructor == null || !courseInstructor.getId().equals(currentUser.getId())) {
+            throw new AccessDeniedException("Only the owning course instructor can grade this submission");
+        }
+
+        if (request == null || request.score() == null || request.score().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException("INVALID_SCORE", "Score must be non-null and greater than or equal to 0");
+        }
+
+        Assignment assignment = submission.getAssignment();
+        BigDecimal maxScore = BigDecimal.valueOf(assignment.getMaxScore());
+        if (request.score().compareTo(maxScore) > 0) {
+            throw new BusinessRuleException("SCORE_EXCEEDS_MAX", "Score cannot exceed assignment maximum score");
+        }
+
+        LatePolicyStrategy strategy = latePolicyStrategyFactory.getStrategy(assignment.getLatePolicy());
+        BigDecimal normalizedScore = request.score().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal finalScore = strategy.calculateFinalScore(
+                normalizedScore,
+                Boolean.TRUE.equals(submission.getLate()),
+                assignment
+        );
+
+        submission.setScore(normalizedScore);
+        submission.setFinalScore(finalScore);
+        submission.setFeedback(request.feedback());
+        submission.setStatus(SubmissionStatus.GRADED);
+
+        Submission saved = submissionRepository.saveAndFlush(submission);
+
+        eventPublisher.publishEvent(new SubmissionGraded(
+                saved.getId(),
+                saved.getStudent().getId(),
+                assignment.getId(),
+                assignment.getTitle(),
+                saved.getFinalScore()
+        ));
+
+        log.info("Graded submission id={} for assignmentId={} (finalScore={})",
+                saved.getId(), assignment.getId(), saved.getFinalScore());
+
+        return toResponse(saved);
+    }
+
+    private User resolveCourseInstructor(Submission submission) {
+        return submission.getAssignment() != null
+                && submission.getAssignment().getCohort() != null
+                && submission.getAssignment().getCohort().getCourse() != null
+                ? submission.getAssignment().getCohort().getCourse().getInstructor()
+                : null;
     }
 
     private boolean canViewSubmission(Submission submission, User currentUser) {
