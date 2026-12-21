@@ -44,10 +44,10 @@ public class Submission {
     @Column(name = "is_late", nullable = false)
     private Boolean late = false;
 
-    @Column(name = "score", precision = 5, scale = 2)
+    @Column(name = "score", precision = 12, scale = 2)
     private BigDecimal score;
 
-    @Column(name = "final_score", precision = 5, scale = 2)
+    @Column(name = "final_score", precision = 12, scale = 2)
     private BigDecimal finalScore;
 
     @Lob
