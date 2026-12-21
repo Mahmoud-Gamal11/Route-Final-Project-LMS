@@ -306,7 +306,7 @@ class AssignmentControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(longs = {1L, 999L, 1000L, 2_147_483_647L, 2_147_483_648L, 9_999_999_999L})
+    @ValueSource(longs = {1L, 999L, 1000L, 2_147_483_647L, 2_147_483_648L, 9_999_999_998L, 9_999_999_999L})
     @WithMockUser(username = "owner@route.com", roles = "INSTRUCTOR")
     void maxScoreBoundaryValuesPassValidationAndRoundTripThroughJackson(long maxScore) throws Exception {
         String body = """
@@ -363,6 +363,26 @@ class AssignmentControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         mockMvc.perform(post(ENDPOINT).contentType(MediaType.APPLICATION_JSON).content(nullBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        verifyNoInteractions(assignmentService);
+    }
+
+    @Test
+    @WithMockUser(username = "owner@route.com", roles = "INSTRUCTOR")
+    void maxScoreAboveOracleNumber10LimitReturns400() throws Exception {
+        String overflowBody = """
+                {
+                  "title": "Assignment Overflow",
+                  "description": "Exceeds Oracle NUMBER(10)",
+                  "maxScore": 10000000000,
+                  "dueAt": "2027-02-15T23:59:00",
+                  "latePolicy": "REJECT_LATE",
+                  "penaltyPercent": null
+                }
+                """;
+
+        mockMvc.perform(post(ENDPOINT).contentType(MediaType.APPLICATION_JSON).content(overflowBody))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         verifyNoInteractions(assignmentService);

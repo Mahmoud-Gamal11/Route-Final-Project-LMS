@@ -268,7 +268,7 @@ class AssignmentServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(longs = {1L, 999L, 1000L, 2_147_483_647L, 2_147_483_648L, 9_999_999_999L})
+    @ValueSource(longs = {1L, 999L, 1000L, 2_147_483_647L, 2_147_483_648L, 9_999_999_998L, 9_999_999_999L})
     void validNumber10MaxScoreBoundariesAreAccepted(long maxScore) {
         CreateAssignmentRequest request = new CreateAssignmentRequest(
                 "Boundary Assignment",
@@ -296,7 +296,7 @@ class AssignmentServiceTest {
         when(cohortRepository.findByIdWithCourseAndInstructor(100L)).thenReturn(Optional.of(cohort));
         when(userRepository.findByEmail("owner@route.com")).thenReturn(Optional.of(ownerInstructor));
 
-        for (Long invalidMaxScore : new Long[]{0L, -1L, null}) {
+        for (Long invalidMaxScore : new Long[]{0L, -1L, null, 10_000_000_000L}) {
             CreateAssignmentRequest request = new CreateAssignmentRequest(
                     "Invalid MaxScore",
                     "Description",
