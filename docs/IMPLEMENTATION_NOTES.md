@@ -115,3 +115,33 @@ This document records technical decisions, Oracle compatibility adjustments, and
   3. Null-contract failing tests (`2b27438`): `test(phase-8.1): validate null GradeCalculator inputs`.
   4. Null-contract fix (`0afd0cd`): `fix(phase-8.1): enforce GradeCalculator input contract`.
 - **Verification:** `GradeCalculatorTest` (17/17 passing), full `lms-service` regression suite (139/139 passing), and `notification-service` regression suite (3/3 passing). Phases 8.2–8.4 remain intentionally unimplemented.
+
+---
+
+## 9. Phase 8.2 — Assignment Management
+
+- **Endpoint:** Implemented `POST /api/v1/cohorts/{id}/assignments` in `AssignmentController` (`lms-service/src/main/java/com/route/lms/assignment/controller/AssignmentController.java`), returning HTTP `201 Created` wrapped in `ApiResponse<AssignmentResponse>`.
+- **DTOs & Validation:**
+  - `CreateAssignmentRequest` (Java record): `title` (`@NotBlank`, `@Size(max = 200)` matching `assignments.title VARCHAR2(200)`), `description` (`@NotBlank`), `maxScore` (`@NotNull`, `@Min(1)` matching `chk_assignments_max_score`), `dueAt` (`@NotNull`, `LocalDateTime` — no artificial `@Future` restriction), `latePolicy` (`@NotNull`, `LatePolicy`), and `penaltyPercent` (`@Min(0)`, `@Max(50)` + `@AssertTrue` conditional rule: required `0..50` for `FIXED_PENALTY`, must be `null` for `REJECT_LATE`).
+  - `AssignmentResponse` (Java record): exposes `id`, `cohortId`, `title`, `description`, `maxScore`, `dueAt`, `latePolicy`, `penaltyPercent` (never exposes JPA entities or lazy `submissions`).
+  - Added `@ExceptionHandler(HttpMessageNotReadableException.class)` in `GlobalExceptionHandler` so malformed JSON or invalid enum values (e.g., invalid `latePolicy`) return HTTP `400 VALIDATION_ERROR` instead of `500`.
+- **Ownership & Authorization:** Controller enforces `@PreAuthorize("hasRole('INSTRUCTOR')")` (explicitly excluding `STUDENT` and `ADMIN`). `AssignmentService.createAssignment` loads the cohort in a single query via `CohortRepository.findByIdWithCourseAndInstructor(cohortId)` (`404 COHORT_NOT_FOUND` if missing), verifies `Role.INSTRUCTOR`, and verifies the authenticated user's ID matches `cohort.getCourse().getInstructor().getId()` (`403 FORBIDDEN` via `AccessDeniedException` otherwise).
+- **Persistence & Schema:** Uses existing `Assignment` entity, `AssignmentRepository`, and `assignments` table with `ddl-auto=validate` unchanged. `GradeCalculator` and `GradeCalculatorTest` remain completely untouched.
+- **Test Coverage:** `AssignmentServiceTest` (11 unit tests) and `AssignmentControllerTest` (14 MockMvc security/validation tests). Full regression verified on H2 (`test` profile): `lms-service` 164/164, `notification-service` 3/3. Phases 8.3 and 8.4 remain NOT STARTED.
+
+---
+
+## 10. Phase 8.3 — Submission Management & Strategy/Factory Patterns
+
+- **Endpoints:**
+  - `POST /api/v1/assignments/{id}/submissions` (`@PreAuthorize("hasRole('STUDENT')")`) → HTTP `201 Created` (`ApiResponse<SubmissionResponse>`).
+  - `GET /api/v1/submissions/{id}` (`@PreAuthorize("isAuthenticated()")`) → HTTP `200 OK` (`ApiResponse<SubmissionResponse>`) for author student, owning course instructor, or `ADMIN`; **HTTP `404 SUBMISSION_NOT_FOUND`** for all other authenticated users (existence-hiding).
+- **Strategy Pattern (`com.route.lms.submission.policy`):**
+  - `LatePolicyStrategy`: evaluates whether a submission at `submittedAt` is permitted and returns `late` (`submittedAt.isAfter(assignment.getDueAt())`; boundary `submittedAt.equals(dueAt)` is on-time).
+  - `RejectLateStrategy` (`@Component("rejectLate")`): throws `BusinessRuleException("DEADLINE_PASSED", ...)` (`422`) when late; returns `false` when on-time.
+  - `FixedPenaltyStrategy` (`@Component("fixedPenalty")`): accepts late submissions and returns `true` (`late = true`) without applying grading penalty (deferred to Phase 8.4).
+- **Factory Pattern (`LatePolicyStrategyFactory`):**
+  - Injects both Spring beans via `@Qualifier("rejectLate")` and `@Qualifier("fixedPenalty")` to disambiguate multiple `LatePolicyStrategy` implementations and centralize policy selection.
+  - `SubmissionService` delegates directly via `latePolicyStrategyFactory.getStrategy(assignment.getLatePolicy())` with zero `if`/`switch` branching on `LatePolicy`.
+- **Duplicate Prevention & Concurrency:** Checked at application level (`SubmissionRepository.existsByAssignmentIdAndStudentId`) AND enforced at database level by `uq_submissions_assign_student` (`UNIQUE (assignment_id, student_id)`), with `DataIntegrityViolationException` on `saveAndFlush` translated to HTTP `409 DUPLICATE_SUBMISSION`.
+- **Test Coverage:** `RejectLateStrategyTest` (3), `FixedPenaltyStrategyTest` (3), `LatePolicyStrategyFactoryTest` (3), `SubmissionServiceTest` (12), and `SubmissionControllerTest` (14) — 35 new tests. Full regression verified on H2 (`test` profile): `lms-service` 199/199, `notification-service` 3/3. `GradeCalculator` untouched; Phase 8.4 remains NOT STARTED.
