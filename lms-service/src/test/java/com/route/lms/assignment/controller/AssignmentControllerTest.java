@@ -1,6 +1,8 @@
 package com.route.lms.assignment.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.route.lms.assignment.dto.AssignmentResponse;
+import com.route.lms.assignment.dto.CreateAssignmentRequest;
 import com.route.lms.assignment.entity.LatePolicy;
 import com.route.lms.assignment.service.AssignmentService;
 import com.route.lms.common.exception.ResourceNotFoundException;
@@ -9,6 +11,9 @@ import com.route.lms.security.filter.RestAccessDeniedHandler;
 import com.route.lms.security.filter.RestAuthenticationEntryPoint;
 import com.route.lms.security.jwt.JwtService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -21,8 +26,10 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDateTime;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -49,6 +56,9 @@ class AssignmentControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @MockitoBean
     private AssignmentService assignmentService;
 
@@ -66,7 +76,7 @@ class AssignmentControllerTest {
                 10L,
                 "Spring Boot Assignment 1",
                 "Build a REST API using Spring Boot.",
-                100,
+                100L,
                 LocalDateTime.of(2027, 2, 15, 23, 59),
                 LatePolicy.FIXED_PENALTY,
                 10
@@ -293,5 +303,86 @@ class AssignmentControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         verifyNoInteractions(assignmentService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {1L, 999L, 1000L, 2_147_483_647L, 2_147_483_648L, 9_999_999_999L})
+    @WithMockUser(username = "owner@route.com", roles = "INSTRUCTOR")
+    void maxScoreBoundaryValuesPassValidationAndRoundTripThroughJackson(long maxScore) throws Exception {
+        String body = """
+                {
+                  "title": "Boundary Assignment",
+                  "description": "Valid description",
+                  "maxScore": %d,
+                  "dueAt": "2027-02-15T23:59:00",
+                  "latePolicy": "REJECT_LATE",
+                  "penaltyPercent": null
+                }
+                """.formatted(maxScore);
+
+        AssignmentResponse response = new AssignmentResponse(
+                60L, 10L, "Boundary Assignment", "Valid description",
+                maxScore, LocalDateTime.of(2027, 2, 15, 23, 59), LatePolicy.REJECT_LATE, null
+        );
+        when(assignmentService.createAssignment(eq(10L), any(), eq("owner@route.com"))).thenReturn(response);
+
+        mockMvc.perform(post(ENDPOINT).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.maxScore").value(maxScore));
+
+        ArgumentCaptor<CreateAssignmentRequest> captor = ArgumentCaptor.forClass(CreateAssignmentRequest.class);
+        verify(assignmentService).createAssignment(eq(10L), captor.capture(), eq("owner@route.com"));
+        assertThat(captor.getValue().maxScore()).isEqualTo(maxScore);
+    }
+
+    @Test
+    @WithMockUser(username = "owner@route.com", roles = "INSTRUCTOR")
+    void negativeAndNullMaxScoreReturn400() throws Exception {
+        String negativeBody = """
+                {
+                  "title": "Assignment 1",
+                  "description": "Valid description",
+                  "maxScore": -1,
+                  "dueAt": "2027-02-15T23:59:00",
+                  "latePolicy": "REJECT_LATE",
+                  "penaltyPercent": null
+                }
+                """;
+        String nullBody = """
+                {
+                  "title": "Assignment 1",
+                  "description": "Valid description",
+                  "maxScore": null,
+                  "dueAt": "2027-02-15T23:59:00",
+                  "latePolicy": "REJECT_LATE",
+                  "penaltyPercent": null
+                }
+                """;
+
+        mockMvc.perform(post(ENDPOINT).contentType(MediaType.APPLICATION_JSON).content(negativeBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mockMvc.perform(post(ENDPOINT).contentType(MediaType.APPLICATION_JSON).content(nullBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        verifyNoInteractions(assignmentService);
+    }
+
+    @Test
+    void jacksonSerializesAndDeserializesMaxNumber10ValueExactly() throws Exception {
+        CreateAssignmentRequest original = new CreateAssignmentRequest(
+                "Large Score",
+                "Tests full NUMBER(10) JSON round-trip",
+                9_999_999_999L,
+                LocalDateTime.of(2027, 2, 15, 23, 59),
+                LatePolicy.REJECT_LATE,
+                null
+        );
+
+        String json = objectMapper.writeValueAsString(original);
+        CreateAssignmentRequest deserialized = objectMapper.readValue(json, CreateAssignmentRequest.class);
+
+        assertThat(json).contains("\"maxScore\":9999999999");
+        assertThat(deserialized.maxScore()).isEqualTo(9_999_999_999L);
     }
 }

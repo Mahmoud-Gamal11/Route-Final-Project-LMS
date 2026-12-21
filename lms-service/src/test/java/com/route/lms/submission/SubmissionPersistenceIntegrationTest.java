@@ -81,8 +81,8 @@ class SubmissionPersistenceIntegrationTest {
         highMaxScoreAssignment = new Assignment();
         highMaxScoreAssignment.setCohort(cohort);
         highMaxScoreAssignment.setTitle("High MaxScore Assignment");
-        highMaxScoreAssignment.setDescription("Supports maxScore > 999");
-        highMaxScoreAssignment.setMaxScore(10000);
+        highMaxScoreAssignment.setDescription("Supports full Oracle NUMBER(10) maxScore");
+        highMaxScoreAssignment.setMaxScore(9_999_999_999L);
         highMaxScoreAssignment.setDueAt(LocalDateTime.of(2027, 3, 1, 23, 59));
         highMaxScoreAssignment.setLatePolicy(LatePolicy.FIXED_PENALTY);
         highMaxScoreAssignment.setPenaltyPercent(10);
@@ -90,23 +90,27 @@ class SubmissionPersistenceIntegrationTest {
     }
 
     @Test
-    void scoreAndFinalScorePersistValuesAbove999Point99AndPreserveContentVerbatim() {
+    void assignmentMaxNumber10AndSubmissionScoresPersistAndReloadWithoutTruncation() {
+        Assignment reloadedAssignment = assignmentRepository.findById(highMaxScoreAssignment.getId()).orElseThrow();
+        assertThat(reloadedAssignment.getMaxScore()).isEqualTo(9_999_999_999L);
+
         String exactContent = "  line 1\n    indented line 2\n  ";
         Submission submission = new Submission();
-        submission.setAssignment(highMaxScoreAssignment);
+        submission.setAssignment(reloadedAssignment);
         submission.setStudent(student);
         submission.setContent(exactContent);
         submission.setSubmittedAt(LocalDateTime.of(2027, 3, 1, 12, 0));
         submission.setLate(false);
-        submission.setScore(new BigDecimal("10000.00"));
-        submission.setFinalScore(new BigDecimal("9000.50"));
+        submission.setScore(new BigDecimal("9999999999.00"));
+        submission.setFinalScore(new BigDecimal("8999999999.10"));
         submission.setStatus(SubmissionStatus.GRADED);
 
         Submission saved = submissionRepository.saveAndFlush(submission);
         Submission reloaded = submissionRepository.findByIdWithDetails(saved.getId()).orElseThrow();
 
-        assertThat(reloaded.getScore()).isEqualByComparingTo("10000.00");
-        assertThat(reloaded.getFinalScore()).isEqualByComparingTo("9000.50");
+        assertThat(reloaded.getAssignment().getMaxScore()).isEqualTo(9_999_999_999L);
+        assertThat(reloaded.getScore()).isEqualByComparingTo("9999999999.00");
+        assertThat(reloaded.getFinalScore()).isEqualByComparingTo("8999999999.10");
         assertThat(reloaded.getContent()).isEqualTo(exactContent);
     }
 
