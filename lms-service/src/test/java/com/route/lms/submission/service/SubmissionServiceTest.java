@@ -105,7 +105,7 @@ class SubmissionServiceTest {
         assignment.setId(50L);
         assignment.setTitle("Assignment 1");
         assignment.setCohort(cohort);
-        assignment.setMaxScore(100);
+        assignment.setMaxScore(100L);
         assignment.setDueAt(NOW.plusDays(1));
         assignment.setLatePolicy(LatePolicy.REJECT_LATE);
     }
@@ -261,6 +261,46 @@ class SubmissionServiceTest {
                 50L, new CreateSubmissionRequest("Valid content"), "student@route.com"))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .isNotInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void unrelatedUniqueNotNullAndNumericOverflowViolationsAreNotMaskedAsDuplicateSubmission() {
+        when(assignmentRepository.findByIdWithCohortAndCourse(50L)).thenReturn(Optional.of(assignment));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.existsByStudentIdAndCohortIdAndStatus(20L, 100L, EnrollmentStatus.ACTIVE))
+                .thenReturn(true);
+        when(submissionRepository.existsByAssignmentIdAndStudentId(50L, 20L)).thenReturn(false);
+
+        DataIntegrityViolationException unrelatedUnique = new DataIntegrityViolationException(
+                "other unique",
+                new ConstraintViolationException(
+                        "unique",
+                        new SQLException("ORA-00001: unique constraint (LMS.UQ_OTHER_TABLE_COL) violated", "23000", 1),
+                        "UQ_OTHER_TABLE_COL"
+                )
+        );
+        DataIntegrityViolationException bareOra00001WithoutConstraint = new DataIntegrityViolationException(
+                "bare unique",
+                new SQLException(null, "23000", 1)
+        );
+        DataIntegrityViolationException notNullViolation = new DataIntegrityViolationException(
+                "not null",
+                new SQLException("ORA-01400: cannot insert NULL into (\"LMS\".\"SUBMISSIONS\".\"CONTENT\")", "23000", 1400)
+        );
+        DataIntegrityViolationException numericOverflow = new DataIntegrityViolationException(
+                "overflow",
+                new SQLException("ORA-01438: value larger than specified precision allowed for this column", "22003", 1438)
+        );
+
+        for (DataIntegrityViolationException ex : new DataIntegrityViolationException[]{
+                unrelatedUnique, bareOra00001WithoutConstraint, notNullViolation, numericOverflow
+        }) {
+            when(submissionRepository.saveAndFlush(any(Submission.class))).thenThrow(ex);
+            assertThatThrownBy(() -> submissionService.submit(
+                    50L, new CreateSubmissionRequest("Valid content"), "student@route.com"))
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .isNotInstanceOf(ConflictException.class);
+        }
     }
 
     @Test

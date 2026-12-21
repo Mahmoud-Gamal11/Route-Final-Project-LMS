@@ -135,9 +135,8 @@ public class SubmissionService {
         while (current != null) {
             if (current instanceof ConstraintViolationException cve) {
                 String constraintName = cve.getConstraintName();
-                if (constraintName != null
-                        && constraintName.toLowerCase(Locale.ROOT).contains(UNIQUE_SUBMISSION_CONSTRAINT)) {
-                    return true;
+                if (constraintName != null && !constraintName.isBlank()) {
+                    return constraintName.toLowerCase(Locale.ROOT).contains(UNIQUE_SUBMISSION_CONSTRAINT);
                 }
             }
             if (current instanceof SQLException sqlEx) {
@@ -145,14 +144,11 @@ public class SubmissionService {
                 int errorCode = sqlEx.getErrorCode();
                 String message = sqlEx.getMessage();
                 boolean isUniqueViolationCode = errorCode == 1 || "23505".equals(sqlState);
-                if (isUniqueViolationCode && (message == null
-                        || message.toLowerCase(Locale.ROOT).contains(UNIQUE_SUBMISSION_CONSTRAINT))) {
+                if (isUniqueViolationCode
+                        && message != null
+                        && message.toLowerCase(Locale.ROOT).contains(UNIQUE_SUBMISSION_CONSTRAINT)) {
                     return true;
                 }
-            }
-            String message = current.getMessage();
-            if (message != null && message.toLowerCase(Locale.ROOT).contains(UNIQUE_SUBMISSION_CONSTRAINT)) {
-                return true;
             }
             current = current.getCause();
         }
