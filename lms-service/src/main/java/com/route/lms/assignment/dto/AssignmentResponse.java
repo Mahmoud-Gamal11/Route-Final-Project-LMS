@@ -11,7 +11,8 @@ public record AssignmentResponse(
         Long cohortId,
         String title,
         String description,
-        Integer maxScore,
+        @Schema(description = "Maximum possible score for the assignment", format = "int64")
+        Long maxScore,
         LocalDateTime dueAt,
         LatePolicy latePolicy,
         Integer penaltyPercent

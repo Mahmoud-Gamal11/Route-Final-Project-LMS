@@ -15,6 +15,8 @@ import com.route.lms.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -77,7 +79,7 @@ class AssignmentServiceTest {
         CreateAssignmentRequest request = new CreateAssignmentRequest(
                 "  Spring Boot Assignment 1  ",
                 "  Build a REST API using Spring Boot.  ",
-                100,
+                100L,
                 DUE_AT,
                 LatePolicy.FIXED_PENALTY,
                 10
@@ -100,7 +102,7 @@ class AssignmentServiceTest {
         assertThat(persisted.getCohort()).isSameAs(cohort);
         assertThat(persisted.getTitle()).isEqualTo("Spring Boot Assignment 1");
         assertThat(persisted.getDescription()).isEqualTo("Build a REST API using Spring Boot.");
-        assertThat(persisted.getMaxScore()).isEqualTo(100);
+        assertThat(persisted.getMaxScore()).isEqualTo(100L);
         assertThat(persisted.getDueAt()).isEqualTo(DUE_AT);
         assertThat(persisted.getLatePolicy()).isEqualTo(LatePolicy.FIXED_PENALTY);
         assertThat(persisted.getPenaltyPercent()).isEqualTo(10);
@@ -109,7 +111,7 @@ class AssignmentServiceTest {
         assertThat(response.cohortId()).isEqualTo(100L);
         assertThat(response.title()).isEqualTo("Spring Boot Assignment 1");
         assertThat(response.description()).isEqualTo("Build a REST API using Spring Boot.");
-        assertThat(response.maxScore()).isEqualTo(100);
+        assertThat(response.maxScore()).isEqualTo(100L);
         assertThat(response.dueAt()).isEqualTo(DUE_AT);
         assertThat(response.latePolicy()).isEqualTo(LatePolicy.FIXED_PENALTY);
         assertThat(response.penaltyPercent()).isEqualTo(10);
@@ -168,7 +170,7 @@ class AssignmentServiceTest {
         CreateAssignmentRequest request = new CreateAssignmentRequest(
                 "JWT Assignment",
                 "Implement JWT auth",
-                50,
+                50L,
                 DUE_AT,
                 LatePolicy.REJECT_LATE,
                 null
@@ -251,7 +253,7 @@ class AssignmentServiceTest {
         CreateAssignmentRequest request = new CreateAssignmentRequest(
                 "JWT Assignment",
                 "Implement JWT auth",
-                50,
+                50L,
                 DUE_AT,
                 LatePolicy.REJECT_LATE,
                 10
@@ -265,11 +267,56 @@ class AssignmentServiceTest {
         verifyNoInteractions(assignmentRepository);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {1L, 999L, 1000L, 2_147_483_647L, 2_147_483_648L, 9_999_999_998L, 9_999_999_999L})
+    void validNumber10MaxScoreBoundariesAreAccepted(long maxScore) {
+        CreateAssignmentRequest request = new CreateAssignmentRequest(
+                "Boundary Assignment",
+                "Testing maxScore=" + maxScore,
+                maxScore,
+                DUE_AT,
+                LatePolicy.REJECT_LATE,
+                null
+        );
+        when(cohortRepository.findByIdWithCourseAndInstructor(100L)).thenReturn(Optional.of(cohort));
+        when(userRepository.findByEmail("owner@route.com")).thenReturn(Optional.of(ownerInstructor));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> {
+            Assignment saved = inv.getArgument(0);
+            saved.setId(70L);
+            return saved;
+        });
+
+        AssignmentResponse response = assignmentService.createAssignment(100L, request, "owner@route.com");
+
+        assertThat(response.maxScore()).isEqualTo(maxScore);
+    }
+
+    @Test
+    void nonPositiveOrNullMaxScoreIsRejected() {
+        when(cohortRepository.findByIdWithCourseAndInstructor(100L)).thenReturn(Optional.of(cohort));
+        when(userRepository.findByEmail("owner@route.com")).thenReturn(Optional.of(ownerInstructor));
+
+        for (Long invalidMaxScore : new Long[]{0L, -1L, null, 10_000_000_000L}) {
+            CreateAssignmentRequest request = new CreateAssignmentRequest(
+                    "Invalid MaxScore",
+                    "Description",
+                    invalidMaxScore,
+                    DUE_AT,
+                    LatePolicy.REJECT_LATE,
+                    null
+            );
+            assertThatThrownBy(() -> assignmentService.createAssignment(100L, request, "owner@route.com"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        verifyNoInteractions(assignmentRepository);
+    }
+
     private static CreateAssignmentRequest validFixedPenaltyRequest(Integer penaltyPercent) {
         return new CreateAssignmentRequest(
                 "Spring Boot Assignment 1",
                 "Build a REST API using Spring Boot.",
-                100,
+                100L,
                 DUE_AT,
                 LatePolicy.FIXED_PENALTY,
                 penaltyPercent

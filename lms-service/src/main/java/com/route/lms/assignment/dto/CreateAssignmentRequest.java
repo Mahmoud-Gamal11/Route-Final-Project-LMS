@@ -20,9 +20,11 @@ public record CreateAssignmentRequest(
         @NotBlank(message = "Assignment description is required")
         String description,
 
+        @Schema(description = "Maximum possible score for the assignment", format = "int64", minimum = "1", maximum = "9999999999")
         @NotNull(message = "Max score is required")
         @Min(value = 1, message = "Max score must be greater than 0")
-        Integer maxScore,
+        @Max(value = 9_999_999_999L, message = "Max score must not exceed 9999999999")
+        Long maxScore,
 
         @NotNull(message = "Due date is required")
         LocalDateTime dueAt,

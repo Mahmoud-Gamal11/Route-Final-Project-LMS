@@ -35,7 +35,7 @@ public class Assignment {
     private String description;
 
     @Column(name = "max_score", nullable = false)
-    private Integer maxScore;
+    private Long maxScore;
 
     @Column(name = "due_at", nullable = false)
     private LocalDateTime dueAt;

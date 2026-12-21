@@ -229,13 +229,25 @@ class GradeCalculatorTest {
         assertThat(grade.scale()).isEqualTo(2);
     }
 
+    @Test
+    void largeNumber10LongMaxScoresCalculateAccuratelyWithoutOverflow() {
+        Assignment a1 = assignment(1L, 9_999_999_999L);
+        Submission full = gradedSubmission(a1, student1, "9999999999.00", "9999999999.00", false);
+        Submission half = gradedSubmission(a1, student2, "4999999999.50", "4999999999.50", false);
+
+        assertThat(gradeCalculator.calculateFinalGrade(1L, List.of(a1), List.of(full)))
+                .isEqualByComparingTo("100.00");
+        assertThat(gradeCalculator.calculateFinalGrade(2L, List.of(a1), List.of(half)))
+                .isEqualByComparingTo("50.00");
+    }
+
     private static User user(Long id) {
         User u = new User();
         u.setId(id);
         return u;
     }
 
-    private static Assignment assignment(Long id, Integer maxScore) {
+    private static Assignment assignment(Long id, long maxScore) {
         Assignment a = new Assignment();
         a.setId(id);
         a.setTitle("Assignment " + id);

@@ -24,6 +24,8 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class AssignmentService {
 
+    public static final long MAX_ORACLE_NUMBER_10 = 9_999_999_999L;
+
     private final AssignmentRepository assignmentRepository;
     private final CohortRepository cohortRepository;
     private final UserRepository userRepository;
@@ -76,8 +78,10 @@ public class AssignmentService {
         if (request.description() == null || request.description().isBlank()) {
             throw new IllegalArgumentException("Assignment description must not be blank");
         }
-        if (request.maxScore() == null || request.maxScore() <= 0) {
-            throw new IllegalArgumentException("Assignment maxScore must be greater than 0");
+        if (request.maxScore() == null || request.maxScore() < 1 || request.maxScore() > MAX_ORACLE_NUMBER_10) {
+            throw new IllegalArgumentException(
+                    "Assignment maxScore must be between 1 and " + MAX_ORACLE_NUMBER_10
+            );
         }
         if (request.dueAt() == null) {
             throw new IllegalArgumentException("Assignment dueAt must not be null");
