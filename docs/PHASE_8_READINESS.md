@@ -1,7 +1,7 @@
 # Phase 8 Readiness & Implementation Plan
 
 **Target Phase:** Phase 8 — Assignments, Submissions & Grading  
-**Prerequisite Baseline:** Phases 1–7 verified (`lms-service`: 120 passing tests; `notification-service`: 3 passing tests)
+**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + Phase 8.1 verified (`lms-service`: 139 passing tests; `notification-service`: 3 passing tests)
 
 ---
 
@@ -35,7 +35,7 @@
   - `RejectLatePolicy` (`@Component("rejectLatePolicy")` -> `422 DEADLINE_PASSED` when late)
   - `FixedPenaltyPolicy` (`@Component("fixedPenaltyPolicy")` -> accepts late submission with `late = true`)
   - `LatePolicyFactory` using `@Qualifier` injection (zero `if`/`switch` on policy inside `SubmissionService`)
-- `GradeCalculator` (pure Java service/component using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, Java Streams, missing submissions count as `0`).
+- ~~`GradeCalculator`~~ (**COMPLETE — Phase 8.1**, commits `8a2b6b3`, `6009e3a`, `2b27438`, `0afd0cd`): pure Java 21 calculation class using `BigDecimal` (direct division to scale `2`, `RoundingMode.HALF_UP`) and Java Streams, enforcing strict null-input validation (`IllegalArgumentException`) and empty-cohort safety (`0.00`), with 17 TDD unit tests (`GradeCalculatorTest`).
 - `SubmissionGraded` application event published on grading.
 - Unit, TDD, `@WebMvcTest`, and integration tests.
 
@@ -43,27 +43,29 @@
 
 ## 3. Phase 8 Subphase Execution Plan
 
-### Phase 8.1 — GradeCalculator (TDD)
-1. **Commit 1 (Red):** Write `GradeCalculatorTest` covering:
+### Phase 8.1 — GradeCalculator (TDD) — **COMPLETE**
+1. **Commit 1 (Red — `8a2b6b3`) & Commit 3 (Red — `2b27438`):** Added `GradeCalculatorTest` (17 unit tests) covering:
    - All assignments graded with no penalty.
-   - Missing submissions counted as `0`.
-   - Late submission with `FIXED_PENALTY` reflected in `finalScore`.
-   - Rounding edge cases (`BigDecimal`, scale `2`, `RoundingMode.HALF_UP`).
-   - Cohort with zero assignments (safe `0.00` return, no division by zero).
-2. **Commit 2 (Green):** Implement `GradeCalculator` using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, and Java Streams, and verify all tests pass.
+   - Missing submissions and empty `submissions` list counted as `0`.
+   - Unreviewed (`SUBMITTED`) submissions counted as `0`.
+   - Late submission with `FIXED_PENALTY` reflected in `finalScore` (not raw `score`).
+   - Rounding edge cases (`BigDecimal`, direct division to scale `2`, `RoundingMode.HALF_UP`, exact `.xx5`).
+   - Weighted assignments with different `maxScore` values, student filtering, decimal precision, and invalid domain inputs.
+   - Strict null contract: null `studentId`, null `cohortAssignments`, and null `submissions` throw `IllegalArgumentException`; empty `cohortAssignments` returns `0.00` (scale `2`).
+2. **Commit 2 (Green — `6009e3a`) & Commit 4 (Green — `0afd0cd`):** Implemented `GradeCalculator` using `BigDecimal` (direct division to scale `2`, `RoundingMode.HALF_UP`) and Java Streams; verified all 17 unit tests and full regression suites (`lms-service`: 139/139, `notification-service`: 3/3).
 
-### Phase 8.2 — Assignment Management
+### Phase 8.2 — Assignment Management — **NOT STARTED**
 - Create `CreateAssignmentRequest` (validating `title`, `description`, `maxScore > 0`, `dueAt`, `latePolicy`, and `penaltyPercent` required `0..50` when `FIXED_PENALTY`) and `AssignmentResponse`.
 - Implement `AssignmentService` + `AssignmentController` (`POST /api/v1/cohorts/{id}/assignments`), enforcing that only the **course's instructor** (not arbitrary instructors) can create assignments.
 - Acceptance: `AssignmentServiceTest` + `AssignmentControllerTest` (`400`, `401`, `403`, `404`, `201`).
 
-### Phase 8.3 — Submission Management (Strategy + Factory)
+### Phase 8.3 — Submission Management (Strategy + Factory) — **NOT STARTED**
 - Implement `LatePolicyStrategy`, `RejectLatePolicy`, `FixedPenaltyPolicy`, and `LatePolicyFactory` with `@Qualifier`.
 - Implement `SubmissionService.submit` enforcing active enrollment in the assignment's cohort, uniqueness (`409`), and delegating late handling to `LatePolicyFactory` with no `if`/`switch` on policy in `SubmissionService`.
 - Implement `POST /api/v1/assignments/{id}/submissions`.
 - Acceptance: `LatePolicyStrategyTest` + `SubmissionServiceTest` + `SubmissionControllerTest`.
 
-### Phase 8.4 — Grading & Existence-Hiding Authorization
+### Phase 8.4 — Grading & Existence-Hiding Authorization — **NOT STARTED**
 - Implement `PUT /api/v1/submissions/{id}/grade` (course instructor only; validates `0 <= score <= maxScore`; computes `finalScore = score * (100 - penaltyPercent) / 100` when late under `FIXED_PENALTY`; sets status `GRADED`; publishes `SubmissionGraded`).
 - Implement `GET /api/v1/submissions/{id}` (author student, course instructor, or `ADMIN`; **all other authenticated users receive `404`**).
 - Acceptance: Full unit, `@WebMvcTest`, and integration test pass, followed by `mvn clean test` on both services and push to `main`.
@@ -77,4 +79,4 @@
   - **TDD Git History:** The assignment explicitly requires committing failing `GradeCalculatorTest` tests *before* committing the `GradeCalculator` implementation.
   - **No `if`/`switch` on `LatePolicy` in `SubmissionService`:** Policy selection must be encapsulated in `LatePolicyFactory` with `@Qualifier` beans.
   - **Existence-Hiding (`404` vs `403`):** `GET /api/v1/submissions/{id}` must return `404` (not `403`) to unauthorized users so they cannot infer whether a submission exists.
-- **Explicit Scope Confirmation:** **Phase 8 business logic, controllers, DTOs, strategies, and `GradeCalculator` have NOT been implemented during this Pre-Phase 8 alignment task.**
+- **Explicit Scope Confirmation:** **Phase 8.1 (`GradeCalculator` + `GradeCalculatorTest`) is COMPLETE. Phases 8.2, 8.3, and 8.4 (Assignment/Submission controllers, services, DTOs, LatePolicy strategies/factory, grading endpoint, and `SubmissionGraded` event) are NOT STARTED; full Phase 8 is not yet complete.**

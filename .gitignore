@@ -25,6 +25,7 @@ bin/
 # Database local files
 *.h2.db
 *.mv.db
+database/init/Admin.sql
 
 # OS files
 .DS_Store
