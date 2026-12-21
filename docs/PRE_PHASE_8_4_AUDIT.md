@@ -55,7 +55,7 @@
 
 ## 4. Items Verified Clean (No Modification Needed)
 
-- **`GradeCalculator` & `GradeCalculatorTest` (Phase 8.1):** Pure Java 21, `BigDecimal` direct scale `2` `HALF_UP`, strict null validation, 17/17 tests passing. Completely untouched.
+- **`GradeCalculator` & `GradeCalculatorTest` (Phase 8.1):** Pure Java 21, `BigDecimal` direct scale `2` `HALF_UP`, strict null validation, 18/18 tests passing (`GradeCalculator.java` untouched; large `9_999_999_999L` regression test added in `GradeCalculatorTest`).
 - **Strategy & Factory Patterns (Phase 8.3):** `LatePolicyStrategy`, `@Component("rejectLate") RejectLateStrategy`, `@Component("fixedPenalty") FixedPenaltyStrategy`, `@Qualifier`-injected `LatePolicyStrategyFactory`. Zero `if`/`switch` on `LatePolicy` in `SubmissionService`.
 - **Security & Authorization (Phases 8.2–8.3):** `POST /api/v1/cohorts/{id}/assignments` restricted to owning course `INSTRUCTOR`; `POST /api/v1/assignments/{id}/submissions` restricted to `ACTIVE` enrolled `STUDENT`; `GET /api/v1/submissions/{id}` enforces existence-hiding `404 SUBMISSION_NOT_FOUND` for unauthorized viewers.
 - **`enrollments.final_grade` & `certificates.final_grade`:** Percentage columns (`0.00`–`100.00`), so `NUMBER(5,2)` is sufficient and intentionally unchanged.

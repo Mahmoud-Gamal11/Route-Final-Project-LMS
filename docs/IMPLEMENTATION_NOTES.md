@@ -145,3 +145,14 @@ This document records technical decisions, Oracle compatibility adjustments, and
   - `SubmissionService` delegates directly via `latePolicyStrategyFactory.getStrategy(assignment.getLatePolicy())` with zero `if`/`switch` branching on `LatePolicy`.
 - **Duplicate Prevention & Concurrency:** Checked at application level (`SubmissionRepository.existsByAssignmentIdAndStudentId`) AND enforced at database level by `uq_submissions_assign_student` (`UNIQUE (assignment_id, student_id)`), with `DataIntegrityViolationException` on `saveAndFlush` translated to HTTP `409 DUPLICATE_SUBMISSION`.
 - **Test Coverage:** `RejectLateStrategyTest` (3), `FixedPenaltyStrategyTest` (3), `LatePolicyStrategyFactoryTest` (3), `SubmissionServiceTest` (12), and `SubmissionControllerTest` (14) — 35 new tests. Full regression verified on H2 (`test` profile): `lms-service` 199/199, `notification-service` 3/3. `GradeCalculator` untouched; Phase 8.4 remains NOT STARTED.
+
+---
+
+## 11. Pre-Phase 8.4 Hardening Summary
+
+- **Hardening Fixes (`chore/pre-phase-8.4-hardening`):**
+  - Migrated `Assignment.maxScore`, `CreateAssignmentRequest.maxScore`, and `AssignmentResponse.maxScore` from `Integer` to `Long` (OpenAPI `format = "int64"`) and enforced `[1, 9_999_999_999L]` (Oracle `NUMBER(10)`) in both DTO (`@Min(1)`, `@Max(9_999_999_999L)`) and `AssignmentService`.
+  - Widened `submissions.score` and `submissions.final_score` from `NUMBER(5,2)` to `NUMBER(12,2)` in `Submission.java` and `database/init/02-lms-schema.sql` (existing local Oracle DB migration: `ALTER TABLE lms.submissions MODIFY (score NUMBER(12,2), final_score NUMBER(12,2));`).
+  - Preserved verbatim student submission content (removed `.trim()`, retained blank-content rejection) and tightened `SubmissionService.isDuplicateSubmissionConstraintViolation` so only `uq_submissions_assign_student` maps to `409 DUPLICATE_SUBMISSION`.
+  - Added `assignmentId` and `submissionId` to `postman/Route-LMS.postman_environment.json`.
+- **Latest Verified Counts & CI:** `GradeCalculatorTest` (18/18), `AssignmentServiceTest` (19/19), `AssignmentControllerTest` (24/24), `SubmissionServiceTest` (17/17), `SubmissionControllerTest` (14/14), `SubmissionPersistenceIntegrationTest` (2/2), full `lms-service` (225/225), and `notification-service` (3/3) on H2 `test` profile; GitHub Actions Run [`50858817741`](https://github.com/Mahmoud-Gamal11/Route-Final-Project-LMS/actions/runs/50858817741) (`8343efe48fece67de3f9b2d53b512cc6cd34e875`): `completed / success` (`build-lms-service` + `build-notification-service` + both Docker image builds). Live Oracle 26ai Free, live Redis, and local Docker Compose runtime remain unexecuted locally. **Phase 8.4 remains NOT STARTED.**
