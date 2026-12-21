@@ -21,6 +21,7 @@ import com.route.lms.submission.repository.SubmissionRepository;
 import com.route.lms.user.entity.Role;
 import com.route.lms.user.entity.User;
 import com.route.lms.user.repository.UserRepository;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -133,7 +135,7 @@ class SubmissionServiceTest {
         Submission persisted = captor.getValue();
         assertThat(persisted.getAssignment()).isSameAs(assignment);
         assertThat(persisted.getStudent()).isSameAs(student);
-        assertThat(persisted.getContent()).isEqualTo("My assignment solution");
+        assertThat(persisted.getContent()).isEqualTo("  My assignment solution  ");
         assertThat(persisted.getLate()).isFalse();
         assertThat(persisted.getStatus()).isEqualTo(SubmissionStatus.SUBMITTED);
         assertThat(persisted.getScore()).isNull();
@@ -224,13 +226,96 @@ class SubmissionServiceTest {
         when(enrollmentRepository.existsByStudentIdAndCohortIdAndStatus(20L, 100L, EnrollmentStatus.ACTIVE))
                 .thenReturn(true);
         when(submissionRepository.existsByAssignmentIdAndStudentId(50L, 20L)).thenReturn(false);
+
+        ConstraintViolationException hibernateCve = new ConstraintViolationException(
+                "unique violation",
+                new SQLException("ORA-00001: unique constraint (LMS.UQ_SUBMISSIONS_ASSIGN_STUDENT) violated", "23000", 1),
+                "UQ_SUBMISSIONS_ASSIGN_STUDENT"
+        );
         when(submissionRepository.saveAndFlush(any(Submission.class)))
-                .thenThrow(new DataIntegrityViolationException("uq_submissions_assign_student"));
+                .thenThrow(new DataIntegrityViolationException("duplicate", hibernateCve));
 
         assertThatThrownBy(() -> submissionService.submit(
                 50L, new CreateSubmissionRequest("Race content"), "student@route.com"))
                 .isInstanceOf(ConflictException.class)
                 .satisfies(ex -> assertThat(((ConflictException) ex).getCode()).isEqualTo("DUPLICATE_SUBMISSION"));
+    }
+
+    @Test
+    void unrelatedDataIntegrityViolationPropagatesWithoutMaskingAsDuplicateSubmission() {
+        when(assignmentRepository.findByIdWithCohortAndCourse(50L)).thenReturn(Optional.of(assignment));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.existsByStudentIdAndCohortIdAndStatus(20L, 100L, EnrollmentStatus.ACTIVE))
+                .thenReturn(true);
+        when(submissionRepository.existsByAssignmentIdAndStudentId(50L, 20L)).thenReturn(false);
+
+        ConstraintViolationException fkViolation = new ConstraintViolationException(
+                "foreign key violation",
+                new SQLException("ORA-02291: integrity constraint (LMS.FK_SUBMISSIONS_ASSIGNMENT) violated", "23000", 2291),
+                "FK_SUBMISSIONS_ASSIGNMENT"
+        );
+        when(submissionRepository.saveAndFlush(any(Submission.class)))
+                .thenThrow(new DataIntegrityViolationException("fk violation", fkViolation));
+
+        assertThatThrownBy(() -> submissionService.submit(
+                50L, new CreateSubmissionRequest("Valid content"), "student@route.com"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .isNotInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void leadingTrailingWhitespaceAndMultilineContentArePreservedExactly() {
+        String multilineWithWhitespace = "  \tpublic class Main {\n    // indented line\n  }\n  ";
+        when(assignmentRepository.findByIdWithCohortAndCourse(50L)).thenReturn(Optional.of(assignment));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.existsByStudentIdAndCohortIdAndStatus(20L, 100L, EnrollmentStatus.ACTIVE))
+                .thenReturn(true);
+        when(submissionRepository.existsByAssignmentIdAndStudentId(50L, 20L)).thenReturn(false);
+        when(submissionRepository.saveAndFlush(any(Submission.class))).thenAnswer(inv -> {
+            Submission s = inv.getArgument(0);
+            s.setId(902L);
+            return s;
+        });
+
+        SubmissionResponse response = submissionService.submit(
+                50L, new CreateSubmissionRequest(multilineWithWhitespace), "student@route.com");
+
+        assertThat(response.content()).isEqualTo(multilineWithWhitespace);
+    }
+
+    @Test
+    void whitespaceOnlyContentIsRejectedWithIllegalArgumentException() {
+        assertThatThrownBy(() -> submissionService.submit(
+                50L, new CreateSubmissionRequest("   \t\n  "), "student@route.com"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verifyNoInteractions(assignmentRepository, submissionRepository);
+    }
+
+    @Test
+    void submissionExactlyAtDueAtBoundaryIsOnTimeForBothPolicies() {
+        assignment.setDueAt(NOW);
+        assignment.setLatePolicy(LatePolicy.REJECT_LATE);
+        when(assignmentRepository.findByIdWithCohortAndCourse(50L)).thenReturn(Optional.of(assignment));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.existsByStudentIdAndCohortIdAndStatus(20L, 100L, EnrollmentStatus.ACTIVE))
+                .thenReturn(true);
+        when(submissionRepository.existsByAssignmentIdAndStudentId(50L, 20L)).thenReturn(false);
+        when(submissionRepository.saveAndFlush(any(Submission.class))).thenAnswer(inv -> {
+            Submission s = inv.getArgument(0);
+            s.setId(903L);
+            return s;
+        });
+
+        SubmissionResponse rejectLateBoundary = submissionService.submit(
+                50L, new CreateSubmissionRequest("Boundary REJECT_LATE"), "student@route.com");
+        assertThat(rejectLateBoundary.late()).isFalse();
+
+        assignment.setLatePolicy(LatePolicy.FIXED_PENALTY);
+        assignment.setPenaltyPercent(10);
+        SubmissionResponse fixedPenaltyBoundary = submissionService.submit(
+                50L, new CreateSubmissionRequest("Boundary FIXED_PENALTY"), "student@route.com");
+        assertThat(fixedPenaltyBoundary.late()).isFalse();
     }
 
     @Test
