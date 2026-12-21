@@ -481,6 +481,46 @@
             "url": "{{lmsBaseUrl}}/api/v1/submissions/{{submissionId}}",
             "description": "Any unauthorized authenticated user receives 404 Not Found (SUBMISSION_NOT_FOUND) to hide submission existence."
           }
+        },
+        {
+          "name": "Grade Submission — Owning INSTRUCTOR (200 / 400 / 401 / 403 / 404 / 422)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"score\": 90.00,\n  \"feedback\": \"Well-structured Spring Boot solution.\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/submissions/{{submissionId}}/grade",
+            "description": "Owning course INSTRUCTOR only. Computes finalScore via LatePolicyStrategy (FIXED_PENALTY applies penaltyPercent when late), transitions status to GRADED, allows re-grading, and publishes SubmissionGraded AFTER_COMMIT. Returns 400 invalid score, 401 unauthenticated, 403 STUDENT/ADMIN/non-owner, 404 missing submission, 422 SCORE_EXCEEDS_MAX."
+          }
+        },
+        {
+          "name": "Internal Notification Dispatch — SUBMISSION_GRADED (notification-service:8081)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalApiKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"SUBMISSION_GRADED\",\n  \"userId\": 3,\n  \"assignmentTitle\": \"Spring Boot Assignment 1\",\n  \"finalScore\": 81.00\n}"
+            },
+            "url": "{{notifyBaseUrl}}/internal/notifications",
+            "description": "Internal service-to-service endpoint protected by X-Internal-Key (401 INVALID_INTERNAL_KEY if missing/wrong). Accepts sealed wire events ENROLLMENT_CONFIRMED, SUBMISSION_GRADED, and CERTIFICATE_ISSUED; returns 201 Created."
+          }
         }
       ]
     }

@@ -2,7 +2,7 @@
 
 **Target Phase:** Phase 8.4 — Grading, Final Score Penalty Calculation & `SubmissionGraded` Event  
 **Authoritative Source:** Official Route LMS Spring Boot Final Project Specification (Nov 27, 2026)  
-**Status:** **NOT STARTED** *(Planning document only — zero Phase 8.4 code implemented)*
+**Status:** **COMPLETE** *(Implemented on `feature/phase-8.4-grading-integration` — `lms-service`: 248/248 tests, `notification-service`: 9/9 tests)*
 
 ---
 
