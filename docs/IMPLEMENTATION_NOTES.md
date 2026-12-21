@@ -100,10 +100,18 @@ This document records technical decisions, Oracle compatibility adjustments, and
 
 ## 8. Phase 8.1 — GradeCalculator (TDD)
 
-- **Purpose & Formula:** Implemented `GradeCalculator` (`lms-service/src/main/java/com/route/lms/submission/service/GradeCalculator.java`) as a pure Java 21 domain calculation class with zero Spring, JPA, HTTP, or database dependencies. Calculates `(sum(student finalScores) / sum(all cohort assignment maxScores)) * 100` using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, and Java Streams (`BigDecimal` division uses intermediate precision scale `10` before scaling to `2` with `RoundingMode.HALF_UP`).
+- **Purpose & Formula:** Implemented `GradeCalculator` (`lms-service/src/main/java/com/route/lms/submission/service/GradeCalculator.java`) as a pure Java 21 domain calculation class with zero Spring, JPA, HTTP, or database dependencies. Calculates `(sum(student finalScores) / sum(all cohort assignment maxScores)) * 100` using `BigDecimal` and Java Streams, dividing directly to scale `2` with `RoundingMode.HALF_UP` (`totalFinalScore.multiply(ONE_HUNDRED).divide(totalMaxScore, 2, RoundingMode.HALF_UP)`).
+- **Input Validation Contract:**
+  - `studentId == null` → throws `IllegalArgumentException`.
+  - `cohortAssignments == null` → throws `IllegalArgumentException`.
+  - `submissions == null` → throws `IllegalArgumentException`.
+  - Empty `cohortAssignments` → safely returns `BigDecimal("0.00")` (scale `2`) without division by zero.
+  - Empty `submissions` → valid; all cohort assignments contribute `0` to the numerator while keeping their `maxScore` in the denominator.
 - **Missing & Unreviewed Submissions:** Assignments without a submission for the target student — as well as unreviewed/ungraded submissions (`status != SubmissionStatus.GRADED` or `finalScore == null`) — contribute `0` to the numerator while their assignment's `maxScore` remains in the denominator. Late submissions use `finalScore` (post-penalty), never raw `score`.
-- **Empty Cohort Handling:** If a cohort has no assignments, `calculateFinalGrade` safely returns `0.00` (scale `2`) without division by zero.
+- **Database Initialization Cleanup:** Removed the duplicate scratch script `database/init/Admin.sql` (`6ba8f0b`) and added it to `.gitignore` so Oracle container initialization executes only the canonical scripts `01-create-users.sql` through `04-report-view.sql`.
 - **TDD Git History (Branch `feature/phase-8.1-grade-calculator`):**
-  1. Failing tests committed first (`8a2b6b3`): `test(phase-8.1): add failing GradeCalculator tests` (`lms-service/src/test/java/com/route/lms/submission/service/GradeCalculatorTest.java`, 12 unit tests).
-  2. Implementation committed second (`6009e3a`): `feat(phase-8.1): implement BigDecimal GradeCalculator`.
-- **Verification:** `GradeCalculatorTest` (12/12 passing), full `lms-service` regression suite (134/134 passing), and `notification-service` regression suite (3/3 passing). Phases 8.2–8.4 remain intentionally unimplemented.
+  1. Initial failing tests (`8a2b6b3`): `test(phase-8.1): add failing GradeCalculator tests`.
+  2. Initial implementation (`6009e3a`): `feat(phase-8.1): implement BigDecimal GradeCalculator`.
+  3. Null-contract failing tests (`2b27438`): `test(phase-8.1): validate null GradeCalculator inputs`.
+  4. Null-contract fix (`0afd0cd`): `fix(phase-8.1): enforce GradeCalculator input contract`.
+- **Verification:** `GradeCalculatorTest` (17/17 passing), full `lms-service` regression suite (139/139 passing), and `notification-service` regression suite (3/3 passing). Phases 8.2–8.4 remain intentionally unimplemented.

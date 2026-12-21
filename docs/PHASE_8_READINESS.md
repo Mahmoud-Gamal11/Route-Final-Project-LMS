@@ -1,7 +1,7 @@
 # Phase 8 Readiness & Implementation Plan
 
 **Target Phase:** Phase 8 — Assignments, Submissions & Grading  
-**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + Phase 8.1 verified (`lms-service`: 134 passing tests; `notification-service`: 3 passing tests)
+**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + Phase 8.1 verified (`lms-service`: 139 passing tests; `notification-service`: 3 passing tests)
 
 ---
 
@@ -35,7 +35,7 @@
   - `RejectLatePolicy` (`@Component("rejectLatePolicy")` -> `422 DEADLINE_PASSED` when late)
   - `FixedPenaltyPolicy` (`@Component("fixedPenaltyPolicy")` -> accepts late submission with `late = true`)
   - `LatePolicyFactory` using `@Qualifier` injection (zero `if`/`switch` on policy inside `SubmissionService`)
-- ~~`GradeCalculator`~~ (**COMPLETE — Phase 8.1**, commits `8a2b6b3` & `6009e3a`): pure Java 21 calculation class using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, and Java Streams, with 12 TDD unit tests (`GradeCalculatorTest`).
+- ~~`GradeCalculator`~~ (**COMPLETE — Phase 8.1**, commits `8a2b6b3`, `6009e3a`, `2b27438`, `0afd0cd`): pure Java 21 calculation class using `BigDecimal` (direct division to scale `2`, `RoundingMode.HALF_UP`) and Java Streams, enforcing strict null-input validation (`IllegalArgumentException`) and empty-cohort safety (`0.00`), with 17 TDD unit tests (`GradeCalculatorTest`).
 - `SubmissionGraded` application event published on grading.
 - Unit, TDD, `@WebMvcTest`, and integration tests.
 
@@ -44,15 +44,15 @@
 ## 3. Phase 8 Subphase Execution Plan
 
 ### Phase 8.1 — GradeCalculator (TDD) — **COMPLETE**
-1. **Commit 1 (Red — `8a2b6b3`):** Added `GradeCalculatorTest` (12 unit tests) covering:
+1. **Commit 1 (Red — `8a2b6b3`) & Commit 3 (Red — `2b27438`):** Added `GradeCalculatorTest` (17 unit tests) covering:
    - All assignments graded with no penalty.
-   - Missing submissions counted as `0`.
+   - Missing submissions and empty `submissions` list counted as `0`.
    - Unreviewed (`SUBMITTED`) submissions counted as `0`.
    - Late submission with `FIXED_PENALTY` reflected in `finalScore` (not raw `score`).
-   - Rounding edge cases (`BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, exact `.xx5`).
+   - Rounding edge cases (`BigDecimal`, direct division to scale `2`, `RoundingMode.HALF_UP`, exact `.xx5`).
    - Weighted assignments with different `maxScore` values, student filtering, decimal precision, and invalid domain inputs.
-   - Cohort with zero assignments (safe `0.00` return, no division by zero).
-2. **Commit 2 (Green — `6009e3a`):** Implemented `GradeCalculator` using `BigDecimal`, scale `2`, `RoundingMode.HALF_UP`, and Java Streams; verified all 12 unit tests and full regression suites (`lms-service`: 134/134, `notification-service`: 3/3).
+   - Strict null contract: null `studentId`, null `cohortAssignments`, and null `submissions` throw `IllegalArgumentException`; empty `cohortAssignments` returns `0.00` (scale `2`).
+2. **Commit 2 (Green — `6009e3a`) & Commit 4 (Green — `0afd0cd`):** Implemented `GradeCalculator` using `BigDecimal` (direct division to scale `2`, `RoundingMode.HALF_UP`) and Java Streams; verified all 17 unit tests and full regression suites (`lms-service`: 139/139, `notification-service`: 3/3).
 
 ### Phase 8.2 — Assignment Management — **NOT STARTED**
 - Create `CreateAssignmentRequest` (validating `title`, `description`, `maxScore > 0`, `dueAt`, `latePolicy`, and `penaltyPercent` required `0..50` when `FIXED_PENALTY`) and `AssignmentResponse`.
