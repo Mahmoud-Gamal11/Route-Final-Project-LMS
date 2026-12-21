@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Main baseline verified | **PASS** | `main` & `origin/main` @ `961a4b9c5c729944e315500841b76fa71a476edd`; Run #11 `#50848788192` `success` | Clean fast-forward sync before branching |
 | Phase 8.1 stable | **PASS** | `GradeCalculatorTest`: 18/18 passing (incl. `9_999_999_999L` regression test) | `GradeCalculator.java` untouched; uses `BigDecimal.valueOf(long)` with zero narrowing |
-| Phase 8.2 stable | **PASS** | `AssignmentServiceTest` (18/18) + `AssignmentControllerTest` (22/22) passing | `maxScore` migrated to `Long` (`1..9,999,999,999`); Jackson & validation boundaries proven |
+| Phase 8.2 stable | **PASS** | `AssignmentServiceTest` (19/19) + `AssignmentControllerTest` (24/24) passing | `maxScore` migrated to `Long` with `[1, 9_999_999_999L]` enforced in DTO (`@Min`/`@Max`) and Service; `10,000,000,000` rejected with `400` / `IllegalArgumentException` |
 | Phase 8.3 stable | **PASS** | Strategy/Factory (9/9) + `SubmissionServiceTest` (17/17) + `SubmissionControllerTest` (14/14) + `SubmissionPersistenceIntegrationTest` (2/2) | All Phase 8.3 hardening fixes verified |
 | Submission content preserved | **PASS** | Removed `.trim()` in `SubmissionService`; verified by unit & JPA integration tests | Leading/trailing whitespace & multi-line preserved; whitespace-only rejected |
 | Duplicate handling correct | **PASS** | Tightened `isDuplicateSubmissionConstraintViolation` in `SubmissionService` + unit/JPA tests | Only `uq_submissions_assign_student` -> `409 DUPLICATE_SUBMISSION`; unrelated unique, bare `ORA-00001`, FK, `NOT NULL`, and numeric overflow propagate unmodified |
@@ -18,7 +18,7 @@
 | Authorization verified | **PASS** | `AssignmentControllerTest`, `SubmissionControllerTest`, `SubmissionServiceTest` | `401`/`403`/`404` existence-hiding rules verified; no `ADMIN` escalation |
 | Strategy/Factory verified | **PASS** | `RejectLateStrategy` (`rejectLate`), `FixedPenaltyStrategy` (`fixedPenalty`), `LatePolicyStrategyFactory` (`@Qualifier`) | Zero `if`/`switch` on `LatePolicy` in `SubmissionService` |
 | Notification architecture reviewed | **PASS** | `NotificationType.SUBMISSION_GRADED`, `InternalKeyFilter` (`X-Internal-Key`), `app.notification.*` properties verified | `POST /internal/notifications` & `SubmissionGraded` listener intentionally deferred to Phase 8.4 / Notification integration |
-| Regression tests passed | **PASS** | `lms-service`: 222/222 (`mvn clean test -B`); `notification-service`: 3/3 (`mvn clean test -B`); both `mvn package -DskipTests -B` succeeded | Executed on Java 21 / Maven 3.9.16 (H2 `test` profile) |
+| Regression tests passed | **PASS** | `lms-service`: 225/225 (`mvn clean test -B`); `notification-service`: 3/3 (`mvn clean test -B`); both `mvn package -DskipTests -B` succeeded | Executed on Java 21 / Maven 3.9.16 (H2 `test` profile) |
 | CI passed on exact SHA | **PENDING CI VERIFICATION** | Verified after pushing `chore/pre-phase-8.4-hardening` | Updated in final PR report with exact workflow run URL |
 | Postman validated | **PASS** | `Route-LMS.postman_collection.json` (9 folders) & `Route-LMS.postman_environment.json` (10 vars incl. `assignmentId`, `submissionId`) validated via `ConvertFrom-Json` | No hardcoded credentials |
 | Documentation aligned | **PASS** | `docs/PRE_PHASE_8_4_AUDIT.md`, `docs/PHASE_8_4_READINESS_CHECKLIST.md`, `docs/IMPLEMENTATION_NOTES.md`, `docs/PHASE_8_READINESS.md` | Phase 8.4 remains `NOT STARTED` |

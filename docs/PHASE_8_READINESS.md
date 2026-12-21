@@ -1,7 +1,7 @@
 # Phase 8 Readiness & Implementation Plan
 
 **Target Phase:** Phase 8 — Assignments, Submissions & Grading  
-**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + Phase 8.1 + Phase 8.2 + Phase 8.3 verified (`lms-service`: 199 passing tests; `notification-service`: 3 passing tests)
+**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + Phases 8.1–8.3 + Pre-Phase 8.4 Hardening verified (`lms-service`: 225 passing tests; `notification-service`: 3 passing tests)
 
 ---
 
