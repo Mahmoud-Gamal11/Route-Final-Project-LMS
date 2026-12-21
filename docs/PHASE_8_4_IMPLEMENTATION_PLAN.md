@@ -62,10 +62,12 @@
 - Publishes `SubmissionGraded` event via `ApplicationEventPublisher` inside the transaction.
 - Event listener uses `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)` so notifications fire only after DB commit and never roll back grading on HTTP failure.
 
-## 9. Notification Integration Expectations
+## 9. Notification Integration Expectations (PDF p. 12)
 
 - `notification-service` already has `NotificationType.SUBMISSION_GRADED` and `InternalKeyFilter` (`X-Internal-Key` on `/internal/**`).
-- Add `POST /internal/notifications` in `notification-service` (protected by `InternalKeyFilter`) and an HTTP client in `lms-service` (using `app.notification.base-url` and `app.notification.internal-api-key`) with timeouts and `try/catch` failure isolation.
+- Per official PDF p. 12, `POST /internal/notifications` in `notification-service` models the three wire events (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) as a **sealed interface with three records** and builds each notification's title/message via a **pattern-matching `switch`**.
+- In `lms-service`, outbound notification dispatch uses Java's `HttpClient` with a **5-second timeout**, running asynchronously on a **virtual-thread executor** capped at **at most 5 concurrent calls** (`Semaphore(5)`), triggered via `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)`, with `try/catch` warning logging so grading transactions never fail when `notification-service` is down.
+- Keep LMS domain events (`SubmissionGraded`), HTTP wire payloads, and `NotificationType` persistence enum cleanly separated.
 
 ## 10–12. Required Tests
 
