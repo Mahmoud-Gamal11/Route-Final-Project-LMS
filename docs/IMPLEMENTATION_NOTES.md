@@ -115,3 +115,16 @@ This document records technical decisions, Oracle compatibility adjustments, and
   3. Null-contract failing tests (`2b27438`): `test(phase-8.1): validate null GradeCalculator inputs`.
   4. Null-contract fix (`0afd0cd`): `fix(phase-8.1): enforce GradeCalculator input contract`.
 - **Verification:** `GradeCalculatorTest` (17/17 passing), full `lms-service` regression suite (139/139 passing), and `notification-service` regression suite (3/3 passing). Phases 8.2–8.4 remain intentionally unimplemented.
+
+---
+
+## 9. Phase 8.2 — Assignment Management
+
+- **Endpoint:** Implemented `POST /api/v1/cohorts/{id}/assignments` in `AssignmentController` (`lms-service/src/main/java/com/route/lms/assignment/controller/AssignmentController.java`), returning HTTP `201 Created` wrapped in `ApiResponse<AssignmentResponse>`.
+- **DTOs & Validation:**
+  - `CreateAssignmentRequest` (Java record): `title` (`@NotBlank`, `@Size(max = 200)` matching `assignments.title VARCHAR2(200)`), `description` (`@NotBlank`), `maxScore` (`@NotNull`, `@Min(1)` matching `chk_assignments_max_score`), `dueAt` (`@NotNull`, `LocalDateTime` — no artificial `@Future` restriction), `latePolicy` (`@NotNull`, `LatePolicy`), and `penaltyPercent` (`@Min(0)`, `@Max(50)` + `@AssertTrue` conditional rule: required `0..50` for `FIXED_PENALTY`, must be `null` for `REJECT_LATE`).
+  - `AssignmentResponse` (Java record): exposes `id`, `cohortId`, `title`, `description`, `maxScore`, `dueAt`, `latePolicy`, `penaltyPercent` (never exposes JPA entities or lazy `submissions`).
+  - Added `@ExceptionHandler(HttpMessageNotReadableException.class)` in `GlobalExceptionHandler` so malformed JSON or invalid enum values (e.g., invalid `latePolicy`) return HTTP `400 VALIDATION_ERROR` instead of `500`.
+- **Ownership & Authorization:** Controller enforces `@PreAuthorize("hasRole('INSTRUCTOR')")` (explicitly excluding `STUDENT` and `ADMIN`). `AssignmentService.createAssignment` loads the cohort in a single query via `CohortRepository.findByIdWithCourseAndInstructor(cohortId)` (`404 COHORT_NOT_FOUND` if missing), verifies `Role.INSTRUCTOR`, and verifies the authenticated user's ID matches `cohort.getCourse().getInstructor().getId()` (`403 FORBIDDEN` via `AccessDeniedException` otherwise).
+- **Persistence & Schema:** Uses existing `Assignment` entity, `AssignmentRepository`, and `assignments` table with `ddl-auto=validate` unchanged. `GradeCalculator` and `GradeCalculatorTest` remain completely untouched.
+- **Test Coverage:** `AssignmentServiceTest` (11 unit tests) and `AssignmentControllerTest` (14 MockMvc security/validation tests). Full regression verified on H2 (`test` profile): `lms-service` 164/164, `notification-service` 3/3. Phases 8.3 and 8.4 remain NOT STARTED.

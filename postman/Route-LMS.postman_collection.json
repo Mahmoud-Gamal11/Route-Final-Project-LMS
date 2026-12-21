@@ -331,6 +331,47 @@
           }
         }
       ]
+    },
+    {
+      "name": "8. Assignment Management",
+      "item": [
+        {
+          "name": "Create Assignment — FIXED_PENALTY (201 / 400 / 401 / 403 / 404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Spring Boot Assignment 1\",\n  \"description\": \"Build a REST API using Spring Boot.\",\n  \"maxScore\": 100,\n  \"dueAt\": \"2027-02-15T23:59:00\",\n  \"latePolicy\": \"FIXED_PENALTY\",\n  \"penaltyPercent\": 10\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/assignments",
+            "description": "Owning course INSTRUCTOR only. Expected: 201 Created; 400 validation failure (blank title/description, maxScore <= 0, missing dueAt, invalid latePolicy, missing or out-of-range penaltyPercent 0-50); 401 unauthenticated; 403 non-owner instructor, STUDENT, or ADMIN; 404 missing cohort."
+          }
+        },
+        {
+          "name": "Create Assignment — REJECT_LATE (201 / 400 / 401 / 403 / 404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Spring Boot Assignment 2\",\n  \"description\": \"Implement JWT authentication.\",\n  \"maxScore\": 50,\n  \"dueAt\": \"2027-02-20T23:59:00\",\n  \"latePolicy\": \"REJECT_LATE\",\n  \"penaltyPercent\": null\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/assignments",
+            "description": "Owning course INSTRUCTOR only. penaltyPercent MUST be null for REJECT_LATE (non-null returns 400). Expected: 201 Created; 400 validation failure; 401 unauthenticated; 403 unauthorized role or non-owner instructor; 404 missing cohort."
+          }
+        }
+      ]
     }
   ]
 }
