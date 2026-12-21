@@ -86,3 +86,32 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **No schema changes.** Uses existing `lesson_progress` table with `uq_progress_enrollment_lesson` (`UNIQUE (enrollment_id, lesson_id)`). `ddl-auto=validate` unchanged.
 - **Idempotency & Concurrency:** `LessonProgressService.completeLesson` checks `findByEnrollmentIdAndLessonId` first, then saves via `saveAndFlush` outside a rollback-marked outer transaction; any concurrent `DataIntegrityViolationException` from `uq_progress_enrollment_lesson` is caught and resolved by fetching the committed row, returning HTTP `200 OK` with the single record.
 - **My Enrollments Progress (N+1-Free):** `EnrollmentService.getMyEnrollments` replaces the `0` placeholder using two grouped count queries (`LessonProgressRepository.countCompletedByEnrollmentIds` and `LessonRepository.countByCourseIds`) and `Math.round((completed * 100.0) / total)` (returning `0` when a course has 0 lessons).
+
+---
+
+## 7. Pre-Phase 8 Alignment
+
+- **Dockerfiles:** Updated `lms-service/Dockerfile` and `notification-service/Dockerfile` runtime stages to run as non-root user `app` (`addgroup -S app && adduser -S app -G app`, `USER app`).
+- **GitHub Actions CI:** Updated `.github/workflows/ci.yml` to build both `route-lms-service:ci` and `route-notification-service:ci` Docker images in addition to `mvn clean test -B`.
+- **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/PRE_PHASE_8_AUDIT.md`, `docs/PRE_PHASE_8_COMPLETION_REPORT.md`, and `docs/PHASE_8_READINESS.md`, and created a 7-folder Postman collection + environment under `postman/`.
+- **AOP Cross-Cutting Logging:** Implemented `SlowServiceMethodAspect` (`> 500 ms` threshold) with unit tests (`SlowServiceMethodAspectTest`).
+
+---
+
+## 8. Phase 8.1 — GradeCalculator (TDD)
+
+- **Purpose & Formula:** Implemented `GradeCalculator` (`lms-service/src/main/java/com/route/lms/submission/service/GradeCalculator.java`) as a pure Java 21 domain calculation class with zero Spring, JPA, HTTP, or database dependencies. Calculates `(sum(student finalScores) / sum(all cohort assignment maxScores)) * 100` using `BigDecimal` and Java Streams, dividing directly to scale `2` with `RoundingMode.HALF_UP` (`totalFinalScore.multiply(ONE_HUNDRED).divide(totalMaxScore, 2, RoundingMode.HALF_UP)`).
+- **Input Validation Contract:**
+  - `studentId == null` → throws `IllegalArgumentException`.
+  - `cohortAssignments == null` → throws `IllegalArgumentException`.
+  - `submissions == null` → throws `IllegalArgumentException`.
+  - Empty `cohortAssignments` → safely returns `BigDecimal("0.00")` (scale `2`) without division by zero.
+  - Empty `submissions` → valid; all cohort assignments contribute `0` to the numerator while keeping their `maxScore` in the denominator.
+- **Missing & Unreviewed Submissions:** Assignments without a submission for the target student — as well as unreviewed/ungraded submissions (`status != SubmissionStatus.GRADED` or `finalScore == null`) — contribute `0` to the numerator while their assignment's `maxScore` remains in the denominator. Late submissions use `finalScore` (post-penalty), never raw `score`.
+- **Database Initialization Cleanup:** Removed the duplicate scratch script `database/init/Admin.sql` (`6ba8f0b`) and added it to `.gitignore` so Oracle container initialization executes only the canonical scripts `01-create-users.sql` through `04-report-view.sql`.
+- **TDD Git History (Branch `feature/phase-8.1-grade-calculator`):**
+  1. Initial failing tests (`8a2b6b3`): `test(phase-8.1): add failing GradeCalculator tests`.
+  2. Initial implementation (`6009e3a`): `feat(phase-8.1): implement BigDecimal GradeCalculator`.
+  3. Null-contract failing tests (`2b27438`): `test(phase-8.1): validate null GradeCalculator inputs`.
+  4. Null-contract fix (`0afd0cd`): `fix(phase-8.1): enforce GradeCalculator input contract`.
+- **Verification:** `GradeCalculatorTest` (17/17 passing), full `lms-service` regression suite (139/139 passing), and `notification-service` regression suite (3/3 passing). Phases 8.2–8.4 remain intentionally unimplemented.
