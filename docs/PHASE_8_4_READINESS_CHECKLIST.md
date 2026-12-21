@@ -1,0 +1,24 @@
+# Phase 8.4 Readiness Checklist
+
+**Baseline:** `main` @ `961a4b9c5c729944e315500841b76fa71a476edd`  
+**Hardening Branch:** `chore/pre-phase-8.4-hardening`  
+**Final Decision:** **READY WITH DOCUMENTED LIMITATIONS**
+
+| Requirement | Status | Evidence | Notes |
+|---|---|---|---|
+| Main baseline verified | **PASS** | `main` & `origin/main` @ `961a4b9c5c729944e315500841b76fa71a476edd`; Run #11 `#50848788192` `success` | Clean fast-forward sync before branching |
+| Phase 8.1 stable | **PASS** | `GradeCalculatorTest`: 17/17 passing | `GradeCalculator` untouched |
+| Phase 8.2 stable | **PASS** | `AssignmentServiceTest` (11/11) + `AssignmentControllerTest` (14/14) passing | Owning instructor authorization verified |
+| Phase 8.3 stable | **PASS** | Strategy/Factory (9/9) + `SubmissionServiceTest` (16/16) + `SubmissionControllerTest` (14/14) + `SubmissionPersistenceIntegrationTest` (2/2) | All Phase 8.3 hardening fixes verified |
+| Submission content preserved | **PASS** | Removed `.trim()` in `SubmissionService`; verified by unit & JPA integration tests | Leading/trailing whitespace & multi-line preserved; whitespace-only rejected |
+| Duplicate handling correct | **PASS** | `isDuplicateSubmissionConstraintViolation` in `SubmissionService` + unit/JPA tests | `uq_submissions_assign_student` -> `409 DUPLICATE_SUBMISSION`; unrelated integrity violations rethrown |
+| Score precision compatible | **PASS** | `submissions.score` & `final_score` widened from `NUMBER(5,2)` to `NUMBER(12,2)` in `Submission.java` and `02-lms-schema.sql` | Supports full `NUMBER(10)` `max_score` range + 2 decimals; `SubmissionPersistenceIntegrationTest` verifies `10000.00` / `9000.50` |
+| Deadline handling deterministic | **PASS** | `SubmissionService` uses injected UTC `Clock` bean; exact `dueAt` equality tested for both policies | `submittedAt == dueAt` is on-time (`late=false`); `submittedAt > dueAt` is late |
+| Oracle mappings reviewed | **PASS (Static + H2 Oracle Mode)** | `02-lms-schema.sql` matches JPA entities (`CLOB`, `TIMESTAMP`, `NumericBooleanConverter`, `NUMBER(12,2)`, `uq_submissions_assign_student`) | Live Oracle runtime validation not executed locally; existing local Oracle DBs should run `ALTER TABLE lms.submissions MODIFY (score NUMBER(12,2), final_score NUMBER(12,2));` |
+| Authorization verified | **PASS** | `AssignmentControllerTest`, `SubmissionControllerTest`, `SubmissionServiceTest` | `401`/`403`/`404` existence-hiding rules verified; no `ADMIN` escalation |
+| Strategy/Factory verified | **PASS** | `RejectLateStrategy` (`rejectLate`), `FixedPenaltyStrategy` (`fixedPenalty`), `LatePolicyStrategyFactory` (`@Qualifier`) | Zero `if`/`switch` on `LatePolicy` in `SubmissionService` |
+| Notification architecture reviewed | **PASS** | `NotificationType.SUBMISSION_GRADED`, `InternalKeyFilter` (`X-Internal-Key`), `app.notification.*` properties verified | `POST /internal/notifications` & `SubmissionGraded` listener intentionally deferred to Phase 8.4 / Notification integration |
+| Regression tests passed | **PASS** | `lms-service`: 205/205 (`mvn clean test -B`); `notification-service`: 3/3 (`mvn clean test -B`); both `mvn package -DskipTests -B` succeeded | Executed on Java 21 / Maven 3.9.16 (H2 `test` profile) |
+| CI passed on exact SHA | **PENDING CI VERIFICATION** | Verified after pushing `chore/pre-phase-8.4-hardening` | Updated in final PR report with exact workflow run URL |
+| Postman validated | **PASS** | `Route-LMS.postman_collection.json` (9 folders) & `Route-LMS.postman_environment.json` (10 vars incl. `assignmentId`, `submissionId`) validated via `ConvertFrom-Json` | No hardcoded credentials |
+| Documentation aligned | **PASS** | `docs/PRE_PHASE_8_4_AUDIT.md`, `docs/PHASE_8_4_READINESS_CHECKLIST.md`, `docs/IMPLEMENTATION_NOTES.md`, `docs/PHASE_8_READINESS.md` | Phase 8.4 remains `NOT STARTED` |
