@@ -119,7 +119,7 @@ cd ../notification-service && mvn clean test
 ```
 
 Latest verified test counts (H2 `test` profile):
-- `lms-service`: **120 tests passing** (0 failures, 0 errors, 0 skipped)
+- `lms-service`: **122 tests passing** (0 failures, 0 errors, 0 skipped)
 - `notification-service`: **3 tests passing** (0 failures, 0 errors, 0 skipped)
 
 ## 10. Important Technical Decisions
@@ -146,6 +146,7 @@ Latest verified test counts (H2 `test` profile):
   ```
 - **Why Course Details are Cached & Not Course Lists:** Course details are read frequently by `id` and evicted cleanly with `@CacheEvict(value = "courses", key = "#id")`. Course listings depend on combinations of `q`, `level`, `tag`, `page`, `size`, and `sort`, making cache key explosion and invalidation complex.
 - **Database-per-Service & Failure Isolation:** `lms-service` and `notification-service` own separate Oracle schemas; notification delivery failures never roll back LMS operations.
+- **AOP Slow-Method Logging:** `SlowServiceMethodAspect` logs a `WARN` with method signature and duration whenever any service method under `com.route.lms..service..*` exceeds `500 ms` (never logging arguments, passwords, or tokens).
 
 ## 11. Bonus Features
 

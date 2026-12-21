@@ -93,4 +93,5 @@ This document records technical decisions, Oracle compatibility adjustments, and
 
 - **Dockerfiles:** Updated `lms-service/Dockerfile` and `notification-service/Dockerfile` runtime stages to run as non-root user `app` (`addgroup -S app && adduser -S app -G app`, `USER app`).
 - **GitHub Actions CI:** Updated `.github/workflows/ci.yml` to build both `route-lms-service:ci` and `route-notification-service:ci` Docker images in addition to `mvn clean test -B`.
-- **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/PRE_PHASE_8_AUDIT.md` and `docs/PHASE_8_READINESS.md`, and created Postman collection + environment under `postman/`.
+- **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/PRE_PHASE_8_AUDIT.md`, `docs/PRE_PHASE_8_COMPLETION_REPORT.md`, and `docs/PHASE_8_READINESS.md`, and created a 7-folder Postman collection + environment under `postman/`.
+- **AOP Cross-Cutting Logging:** Implemented `SlowServiceMethodAspect` (`> 500 ms` threshold) with unit tests (`SlowServiceMethodAspectTest`).

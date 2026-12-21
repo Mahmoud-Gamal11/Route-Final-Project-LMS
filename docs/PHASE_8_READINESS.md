@@ -67,3 +67,14 @@
 - Implement `PUT /api/v1/submissions/{id}/grade` (course instructor only; validates `0 <= score <= maxScore`; computes `finalScore = score * (100 - penaltyPercent) / 100` when late under `FIXED_PENALTY`; sets status `GRADED`; publishes `SubmissionGraded`).
 - Implement `GET /api/v1/submissions/{id}` (author student, course instructor, or `ADMIN`; **all other authenticated users receive `404`**).
 - Acceptance: Full unit, `@WebMvcTest`, and integration test pass, followed by `mvn clean test` on both services and push to `main`.
+
+---
+
+## 4. Dependencies, Risks & Scope Confirmation
+
+- **Dependencies:** Relies on existing `Cohort`, `Enrollment`, `Assignment`, `Submission`, `LatePolicy`, `SubmissionStatus`, `User`, and `GlobalExceptionHandler`.
+- **Key Risks:**
+  - **TDD Git History:** The assignment explicitly requires committing failing `GradeCalculatorTest` tests *before* committing the `GradeCalculator` implementation.
+  - **No `if`/`switch` on `LatePolicy` in `SubmissionService`:** Policy selection must be encapsulated in `LatePolicyFactory` with `@Qualifier` beans.
+  - **Existence-Hiding (`404` vs `403`):** `GET /api/v1/submissions/{id}` must return `404` (not `403`) to unauthorized users so they cannot infer whether a submission exists.
+- **Explicit Scope Confirmation:** **Phase 8 business logic, controllers, DTOs, strategies, and `GradeCalculator` have NOT been implemented during this Pre-Phase 8 alignment task.**

@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "Route LMS API",
-    "description": "Postman collection for Route LMS (lms-service:8080 and notification-service:8081).",
+    "name": "Route LMS API (Phases 1-7)",
+    "description": "Postman collection for Route LMS (lms-service:8080 and notification-service:8081). Covers all implemented Phases 1-7 endpoints.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -12,23 +12,24 @@
   },
   "item": [
     {
-      "name": "1. Authentication & Users (lms-service)",
+      "name": "1. Authentication",
       "item": [
         {
-          "name": "Register Student",
+          "name": "Register Student (201 / 400 / 409)",
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"fullName\": \"Ahmed Mohamed\",\n  \"email\": \"ahmed.postman@example.com\",\n  \"password\": \"StrongPassword123\",\n  \"phone\": \"01012345678\"\n}"
+              "raw": "{\n  \"fullName\": \"Ahmed Mohamed\",\n  \"email\": \"ahmed.demo@example.com\",\n  \"password\": \"StrongPassword123\",\n  \"phone\": \"01012345678\"\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/auth/register"
+            "url": "{{lmsBaseUrl}}/api/v1/auth/register",
+            "description": "Public. Registers a STUDENT. Expected: 201 Created, 400 Validation Error, 409 Duplicate Email."
           }
         },
         {
-          "name": "Login (Auto-saves accessToken)",
+          "name": "Login as Admin (Auto-saves accessToken) (200 / 401 / 429)",
           "event": [
             {
               "listen": "test",
@@ -51,20 +52,87 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@route.com\",\n  \"password\": \"RoutePass123\"\n}"
+              "raw": "{\n  \"email\": \"admin@route.com\",\n  \"password\": \"YOUR_DEV_PASSWORD\"\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/auth/login"
+            "url": "{{lmsBaseUrl}}/api/v1/auth/login",
+            "description": "Public. Authenticates seeded dev admin and saves JWT to accessToken. Expected: 200 OK, 401 Invalid Credentials, 429 Locked."
           }
         },
         {
-          "name": "Get Current User Profile",
+          "name": "Login as Instructor (Auto-saves accessToken) (200 / 401 / 429)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const json = pm.response.json();",
+                  "    if (json.data && json.data.accessToken) {",
+                  "        pm.environment.set('accessToken', json.data.accessToken);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"instructor1@route.com\",\n  \"password\": \"YOUR_DEV_PASSWORD\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/auth/login",
+            "description": "Public. Authenticates seeded dev instructor and saves JWT to accessToken."
+          }
+        },
+        {
+          "name": "Login as Student (Auto-saves accessToken) (200 / 401 / 429)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const json = pm.response.json();",
+                  "    if (json.data && json.data.accessToken) {",
+                  "        pm.environment.set('accessToken', json.data.accessToken);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"student1@route.com\",\n  \"password\": \"YOUR_DEV_PASSWORD\"\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/auth/login",
+            "description": "Public. Authenticates seeded dev student and saves JWT to accessToken."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Users",
+      "item": [
+        {
+          "name": "Get Current User Profile (200 / 401)",
           "request": {
             "method": "GET",
-            "url": "{{lmsBaseUrl}}/api/v1/users/me"
+            "url": "{{lmsBaseUrl}}/api/v1/users/me",
+            "description": "Authenticated. Returns current user profile without password. Expected: 200 OK, 401 Unauthorized."
           }
         },
         {
-          "name": "Create Instructor (ADMIN)",
+          "name": "Create Instructor - ADMIN Only (201 / 400 / 403 / 409)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -72,16 +140,17 @@
               "mode": "raw",
               "raw": "{\n  \"fullName\": \"Dr. Mona Ali\",\n  \"email\": \"mona.ali@route.com\",\n  \"password\": \"Instructor123\",\n  \"phone\": \"01012345678\"\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/users/instructors"
+            "url": "{{lmsBaseUrl}}/api/v1/users/instructors",
+            "description": "ADMIN only. Creates an INSTRUCTOR account. Expected: 201 Created, 400 Validation Error, 403 Forbidden, 409 Conflict."
           }
         }
       ]
     },
     {
-      "name": "2. Course Catalog (lms-service)",
+      "name": "3. Courses",
       "item": [
         {
-          "name": "Create Course (INSTRUCTOR / ADMIN)",
+          "name": "Create Course - INSTRUCTOR/ADMIN (201 / 400 / 403 / 409)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -89,11 +158,25 @@
               "mode": "raw",
               "raw": "{\n  \"title\": \"Docker & Kubernetes Basics\",\n  \"description\": \"Containerization and orchestration fundamentals.\",\n  \"level\": \"INTERMEDIATE\",\n  \"tags\": [\"docker\", \"devops\"]\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/courses"
+            "url": "{{lmsBaseUrl}}/api/v1/courses",
+            "description": "INSTRUCTOR or ADMIN. Creates DRAFT course. Expected: 201 Created, 400, 403, 409."
           }
         },
         {
-          "name": "Add Lesson to Course",
+          "name": "Update Course - Owner/ADMIN (200 / 400 / 403 / 404 / 409)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Docker & Kubernetes Updated\",\n  \"description\": \"Updated course description.\",\n  \"level\": \"ADVANCED\",\n  \"tags\": [\"docker\", \"kubernetes\"]\n}"
+            },
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}",
+            "description": "Course instructor or ADMIN. Rejects ARCHIVED courses with 409."
+          }
+        },
+        {
+          "name": "Add Lesson - Owner/ADMIN (201 / 400 / 403 / 404 / 409)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -101,37 +184,49 @@
               "mode": "raw",
               "raw": "{\n  \"title\": \"Lesson 1: Containers\",\n  \"content\": \"Introduction to OCI containers.\",\n  \"orderIndex\": 1,\n  \"durationMinutes\": 30\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/lessons"
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/lessons",
+            "description": "Course instructor or ADMIN. Duplicate orderIndex returns 409."
           }
         },
         {
-          "name": "Publish Course",
+          "name": "Publish Course - Owner/ADMIN (200 / 403 / 404 / 409)",
           "request": {
             "method": "PATCH",
-            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/publish"
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/publish",
+            "description": "Course instructor or ADMIN. Requires DRAFT status and >= 1 lesson."
           }
         },
         {
-          "name": "List Published Courses",
+          "name": "Archive Course - Owner/ADMIN (200 / 403 / 404 / 409)",
           "request": {
-            "method": "GET",
-            "url": "{{lmsBaseUrl}}/api/v1/courses?page=0&size=10&sort=newest"
+            "method": "PATCH",
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}/archive",
+            "description": "Course instructor or ADMIN. Requires PUBLISHED status."
           }
         },
         {
-          "name": "Get Course Details",
+          "name": "List Published Courses (200 / 401)",
           "request": {
             "method": "GET",
-            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}"
+            "url": "{{lmsBaseUrl}}/api/v1/courses?page=0&size=10&sort=newest",
+            "description": "Authenticated. Supports q, level, tag, page, size (max 50), sort=title|newest."
+          }
+        },
+        {
+          "name": "Get Course Details (200 / 401 / 404)",
+          "request": {
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/courses/{{courseId}}",
+            "description": "Authenticated. Cached in Redis (courses, 10m). Non-published visible only to owner/ADMIN."
           }
         }
       ]
     },
     {
-      "name": "3. Cohorts, Enrollment & Lesson Progress (lms-service)",
+      "name": "4. Cohorts",
       "item": [
         {
-          "name": "Open Cohort (ADMIN)",
+          "name": "Open Cohort - ADMIN Only (201 / 400 / 403 / 404 / 409)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -139,11 +234,12 @@
               "mode": "raw",
               "raw": "{\n  \"courseId\": 1,\n  \"name\": \"Spring Boot - Mar 2027\",\n  \"startDate\": \"2027-03-01\",\n  \"endDate\": \"2027-05-01\",\n  \"capacity\": 30\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts"
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts",
+            "description": "ADMIN only. Opens an OPEN cohort for a PUBLISHED course."
           }
         },
         {
-          "name": "Change Cohort Status (ADMIN)",
+          "name": "Change Cohort Status - ADMIN Only (200 / 403 / 404 / 409)",
           "request": {
             "method": "PATCH",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -151,75 +247,90 @@
               "mode": "raw",
               "raw": "{\n  \"status\": \"IN_PROGRESS\"\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/status"
-          }
-        },
-        {
-          "name": "Enroll in Cohort (STUDENT)",
-          "request": {
-            "method": "POST",
-            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/enrollments"
-          }
-        },
-        {
-          "name": "My Enrollments (STUDENT)",
-          "request": {
-            "method": "GET",
-            "url": "{{lmsBaseUrl}}/api/v1/enrollments/me"
-          }
-        },
-        {
-          "name": "Complete Lesson (STUDENT)",
-          "request": {
-            "method": "POST",
-            "url": "{{lmsBaseUrl}}/api/v1/enrollments/{{enrollmentId}}/lessons/{{lessonId}}/complete"
-          }
-        },
-        {
-          "name": "Cohort Roster (ADMIN / Instructor)",
-          "request": {
-            "method": "GET",
-            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/enrollments?page=0&size=10"
-          }
-        },
-        {
-          "name": "Withdraw Enrollment (STUDENT)",
-          "request": {
-            "method": "DELETE",
-            "url": "{{lmsBaseUrl}}/api/v1/enrollments/{{enrollmentId}}"
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/status",
+            "description": "ADMIN only. Allowed: OPEN->IN_PROGRESS|CANCELLED, IN_PROGRESS->CANCELLED. Manual COMPLETED returns 409."
           }
         }
       ]
     },
     {
-      "name": "4. Notifications (notification-service)",
+      "name": "5. Enrollments",
       "item": [
         {
-          "name": "My Notifications",
+          "name": "Enroll in Cohort - STUDENT Only (201 / 403 / 404 / 409 / 422)",
           "request": {
-            "method": "GET",
-            "url": "{{notifyBaseUrl}}/api/v1/notifications?unreadOnly=false&page=0&size=10"
+            "method": "POST",
+            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/enrollments",
+            "description": "STUDENT only. Enforces 4 rules in order: COHORT_NOT_OPEN (409), ALREADY_ENROLLED (409), PREREQUISITE_NOT_MET (422), COHORT_FULL (409)."
           }
         },
         {
-          "name": "Unread Count",
+          "name": "My Enrollments - STUDENT Only (200 / 403)",
           "request": {
             "method": "GET",
-            "url": "{{notifyBaseUrl}}/api/v1/notifications/unread-count"
+            "url": "{{lmsBaseUrl}}/api/v1/enrollments/me",
+            "description": "STUDENT only. Returns student's enrollments with real progressPercentage."
           }
         },
         {
-          "name": "Mark Notification as Read",
+          "name": "Cohort Roster - ADMIN/Owner Instructor (200 / 403 / 404)",
           "request": {
-            "method": "PATCH",
-            "url": "{{notifyBaseUrl}}/api/v1/notifications/{{notificationId}}/read"
+            "method": "GET",
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/enrollments?page=0&size=10",
+            "description": "ADMIN or owning course instructor. Paginated roster without passwords."
+          }
+        },
+        {
+          "name": "Withdraw Enrollment - Owning STUDENT (200 / 403 / 404 / 409)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{lmsBaseUrl}}/api/v1/enrollments/{{enrollmentId}}",
+            "description": "Owning STUDENT only. Sets status to WITHDRAWN unless cohort is COMPLETED (409)."
           }
         }
       ]
     },
     {
-      "name": "5. [Planned - Phase 8+] Assignments & Grading (Not Yet Implemented)",
-      "item": []
+      "name": "6. Lesson Progress",
+      "item": [
+        {
+          "name": "Complete Lesson - Owning STUDENT (200 / 403 / 404 / 409)",
+          "request": {
+            "method": "POST",
+            "url": "{{lmsBaseUrl}}/api/v1/enrollments/{{enrollmentId}}/lessons/{{lessonId}}/complete",
+            "description": "Owning STUDENT only. Idempotent (200 OK on repeated calls). Requires ACTIVE enrollment and IN_PROGRESS cohort."
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Notifications",
+      "item": [
+        {
+          "name": "My Notifications (200 / 401)",
+          "request": {
+            "method": "GET",
+            "url": "{{notifyBaseUrl}}/api/v1/notifications?unreadOnly=false&page=0&size=10",
+            "description": "Authenticated (notification-service:8081). Returns current user's paginated notifications."
+          }
+        },
+        {
+          "name": "Unread Notification Count (200 / 401)",
+          "request": {
+            "method": "GET",
+            "url": "{{notifyBaseUrl}}/api/v1/notifications/unread-count",
+            "description": "Authenticated (notification-service:8081). Returns unread count."
+          }
+        },
+        {
+          "name": "Mark Notification as Read (200 / 401 / 404)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{notifyBaseUrl}}/api/v1/notifications/{{notificationId}}/read",
+            "description": "Owning user only (notification-service:8081). Non-owners receive 404."
+          }
+        }
+      ]
     }
   ]
 }
