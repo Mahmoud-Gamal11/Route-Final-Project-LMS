@@ -6,6 +6,7 @@ import com.route.lms.common.exception.BusinessRuleException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,5 +50,13 @@ class RejectLateStrategyTest {
                     BusinessRuleException bre = (BusinessRuleException) ex;
                     assertThat(bre.getCode()).isEqualTo("DEADLINE_PASSED");
                 });
+    }
+
+    @Test
+    void calculateFinalScoreReturnsExactScoreScaledToTwo() {
+        BigDecimal finalScore = strategy.calculateFinalScore(new BigDecimal("87.5"), false, assignment);
+
+        assertThat(finalScore).isEqualByComparingTo("87.50");
+        assertThat(finalScore.scale()).isEqualTo(2);
     }
 }
