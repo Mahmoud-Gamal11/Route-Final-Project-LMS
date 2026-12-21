@@ -21,6 +21,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -38,8 +40,11 @@ class SubmissionControllerTest {
 
     private static final String SUBMIT_URL = "/api/v1/assignments/50/submissions";
     private static final String GET_URL = "/api/v1/submissions/900";
+    private static final String GRADE_URL = "/api/v1/submissions/900/grade";
     private static final String VALID_BODY = """
             {"content":"https://github.com/student/spring-boot-solution"}""";
+    private static final String VALID_GRADE_BODY = """
+            {"score":85.50,"feedback":"Solid implementation"}""";
 
     @Autowired
     private MockMvc mockMvc;
@@ -200,6 +205,101 @@ class SubmissionControllerTest {
         mockMvc.perform(get(GET_URL))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SUBMISSION_NOT_FOUND"));
+    }
+
+    @Test
+    @WithMockUser(username = "instructor@route.com", roles = "INSTRUCTOR")
+    void owningInstructorGradesSubmissionReturns200() throws Exception {
+        SubmissionResponse graded = new SubmissionResponse(
+                900L, 50L, "Assignment 1", 20L, "Ahmed Student",
+                "https://github.com/student/spring-boot-solution",
+                LocalDateTime.of(2027, 2, 16, 12, 0),
+                true,
+                new BigDecimal("85.50"),
+                new BigDecimal("76.95"),
+                "Solid implementation",
+                SubmissionStatus.GRADED
+        );
+        when(submissionService.gradeSubmission(eq(900L), any(), eq("instructor@route.com"))).thenReturn(graded);
+
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content(VALID_GRADE_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.score").value(85.50))
+                .andExpect(jsonPath("$.data.finalScore").value(76.95))
+                .andExpect(jsonPath("$.data.feedback").value("Solid implementation"))
+                .andExpect(jsonPath("$.data.status").value("GRADED"));
+    }
+
+    @Test
+    void gradeSubmissionWithoutJwtReturns401() throws Exception {
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content(VALID_GRADE_BODY))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        verifyNoInteractions(submissionService);
+    }
+
+    @Test
+    @WithMockUser(username = "student@route.com", roles = "STUDENT")
+    void studentCannotGradeSubmissionReturns403() throws Exception {
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content(VALID_GRADE_BODY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        verifyNoInteractions(submissionService);
+    }
+
+    @Test
+    @WithMockUser(username = "admin@route.com", roles = "ADMIN")
+    void adminCannotGradeSubmissionReturns403() throws Exception {
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content(VALID_GRADE_BODY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        verifyNoInteractions(submissionService);
+    }
+
+    @Test
+    @WithMockUser(username = "other-instructor@route.com", roles = "INSTRUCTOR")
+    void nonOwningInstructorCannotGradeSubmissionReturns403() throws Exception {
+        when(submissionService.gradeSubmission(eq(900L), any(), eq("other-instructor@route.com")))
+                .thenThrow(new AccessDeniedException("Only the owning course instructor can grade this submission"));
+
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content(VALID_GRADE_BODY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @WithMockUser(username = "instructor@route.com", roles = "INSTRUCTOR")
+    void gradeMissingSubmissionReturns404() throws Exception {
+        when(submissionService.gradeSubmission(eq(999L), any(), eq("instructor@route.com")))
+                .thenThrow(new ResourceNotFoundException("SUBMISSION_NOT_FOUND", "Submission not found"));
+
+        mockMvc.perform(put("/api/v1/submissions/999/grade")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_GRADE_BODY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SUBMISSION_NOT_FOUND"));
+    }
+
+    @Test
+    @WithMockUser(username = "instructor@route.com", roles = "INSTRUCTOR")
+    void gradeSubmissionInvalidScoreValidationReturns400AndExceedsMaxReturns422() throws Exception {
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content("{\"score\":-1,\"feedback\":\"bad\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content("{\"feedback\":\"missing score\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        verifyNoInteractions(submissionService);
+
+        when(submissionService.gradeSubmission(eq(900L), any(), eq("instructor@route.com")))
+                .thenThrow(new BusinessRuleException("SCORE_EXCEEDS_MAX", "Score cannot exceed assignment maximum score"));
+
+        mockMvc.perform(put(GRADE_URL).contentType(MediaType.APPLICATION_JSON).content("{\"score\":101,\"feedback\":\"too high\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("SCORE_EXCEEDS_MAX"));
     }
 
     private static SubmissionResponse sampleResponse(boolean late) {

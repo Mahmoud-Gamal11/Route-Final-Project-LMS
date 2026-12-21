@@ -1,7 +1,7 @@
 # Phase 8 Readiness & Implementation Plan
 
 **Target Phase:** Phase 8 — Assignments, Submissions & Grading  
-**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + Phases 8.1–8.3 + Pre-Phase 8.4 Hardening verified (`lms-service`: 225 passing tests; `notification-service`: 3 passing tests)
+**Prerequisite Baseline:** Phases 1–7 + Pre-Phase 8 + **Phase 8 (8.1–8.4 COMPLETE)** (`lms-service`: 248 passing tests; `notification-service`: 9 passing tests)
 
 ---
 
@@ -30,8 +30,10 @@
   - `POST /api/v1/assignments/{id}/submissions` (`ACTIVE` enrolled `STUDENT`, one submission per student/assignment -> `409 DUPLICATE_SUBMISSION`).
   - `GET /api/v1/submissions/{id}` (author student, owning course instructor, or `ADMIN`; **returns `404 SUBMISSION_NOT_FOUND` to anyone else** to hide existence).
   - `LatePolicyStrategy`, `RejectLateStrategy` (`@Component("rejectLate")`), `FixedPenaltyStrategy` (`@Component("fixedPenalty")`), and `LatePolicyStrategyFactory` (`@Qualifier` injection, zero `if`/`switch` on `LatePolicy` in `SubmissionService`).
-- Remaining for Phase 8.4:
-  - `PUT /api/v1/submissions/{id}/grade` (course instructor only, score `0..maxScore`, feedback, `finalScore`, `SubmissionGraded` event).
+- ~~Phase 8.4 Grading & Notification Integration~~ (**COMPLETE — Phase 8.4**):
+  - `PUT /api/v1/submissions/{id}/grade` (owning course `INSTRUCTOR` only, `BigDecimal` score `0..maxScore`, `FIXED_PENALTY` finalScore via `LatePolicyStrategy`, re-grading allowed, `SubmissionGraded` event).
+  - `SubmissionGradedListener` (`@TransactionalEventListener(AFTER_COMMIT)`) + `NotificationClient` (Java `HttpClient`, 5s timeout, virtual-thread executor, `Semaphore(5)`, failure-isolated).
+  - `notification-service` `POST /internal/notifications` (protected by `X-Internal-Key`, sealed `InternalNotificationEvent` + 3 records + pattern-matching `switch`).
 - ~~`GradeCalculator`~~ (**COMPLETE — Phase 8.1**, commits `8a2b6b3`, `6009e3a`, `2b27438`, `0afd0cd`): pure Java 21 calculation class using `BigDecimal` (direct division to scale `2`, `RoundingMode.HALF_UP`) and Java Streams, enforcing strict null-input validation (`IllegalArgumentException`) and empty-cohort safety (`0.00`), with 18 unit tests (`GradeCalculatorTest`, including `9_999_999_999L` regression coverage).
 - `SubmissionGraded` application event published on grading.
 - Unit, TDD, `@WebMvcTest`, and integration tests.
@@ -63,9 +65,9 @@
 - Implemented `POST /api/v1/assignments/{id}/submissions` and `GET /api/v1/submissions/{id}` in `SubmissionController`, plus Postman folder `9. Submission Management`.
 - Verified with `RejectLateStrategyTest` (3), `FixedPenaltyStrategyTest` (3), `LatePolicyStrategyFactoryTest` (3), `SubmissionServiceTest` (17), `SubmissionControllerTest` (14), `SubmissionPersistenceIntegrationTest` (2), and full regression (`lms-service`: 225/225, `notification-service`: 3/3).
 
-### Phase 8.4 — Grading & `SubmissionGraded` Event — **NOT STARTED**
-- Implement `PUT /api/v1/submissions/{id}/grade` (course instructor only; validates `0 <= score <= maxScore`; computes `finalScore = score * (100 - penaltyPercent) / 100` when late under `FIXED_PENALTY`; sets status `GRADED`; publishes `SubmissionGraded`).
-- Acceptance: Full unit, `@WebMvcTest`, and integration test pass, followed by `mvn clean test` on both services and PR review.
+### Phase 8.4 — Grading & `SubmissionGraded` Event — **COMPLETE**
+- Implemented `PUT /api/v1/submissions/{id}/grade` (`GradeSubmissionRequest`), strategy-based `finalScore` calculation (`LatePolicyStrategy.calculateFinalScore`), `SubmissionGraded` domain event, `SubmissionGradedListener` (`@TransactionalEventListener(AFTER_COMMIT)`), failure-isolated `NotificationClient` (Java `HttpClient` 5s timeout, virtual threads, `Semaphore(5)`), and `notification-service` `POST /internal/notifications` (sealed wire interface + pattern-matching `switch`).
+- Verified with `lms-service`: **248/248** tests (`mvn clean test -B` + `mvn package -B`) and `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -B`).
 
 ---
 
@@ -76,4 +78,4 @@
   - **TDD Git History:** The assignment explicitly requires committing failing `GradeCalculatorTest` tests *before* committing the `GradeCalculator` implementation.
   - **No `if`/`switch` on `LatePolicy` in `SubmissionService`:** Policy selection must be encapsulated in `LatePolicyFactory` with `@Qualifier` beans.
   - **Existence-Hiding (`404` vs `403`):** `GET /api/v1/submissions/{id}` must return `404` (not `403`) to unauthorized users so they cannot infer whether a submission exists.
-- **Explicit Scope Confirmation:** **Phases 8.1 (`GradeCalculator`), 8.2 (Assignment Management), and 8.3 (Submission Management, Strategy/Factory, and existence-hiding `GET /api/v1/submissions/{id}`) are COMPLETE. Phase 8.4 (`PUT /api/v1/submissions/{id}/grade`, `finalScore` penalty computation, and `SubmissionGraded` event) is NOT STARTED; full Phase 8 is not yet complete.**
+- **Explicit Scope Confirmation:** **Phase 8 (8.1 `GradeCalculator`, 8.2 Assignment Management, 8.3 Submission Management + Strategy/Factory, and 8.4 Grading + Notification Integration) is COMPLETE. Phase 9 (Cohort Closure, Certificates & Leaderboard) has NOT started.**

@@ -11,9 +11,11 @@ import com.route.lms.course.entity.Course;
 import com.route.lms.enrollment.entity.EnrollmentStatus;
 import com.route.lms.enrollment.repository.EnrollmentRepository;
 import com.route.lms.submission.dto.CreateSubmissionRequest;
+import com.route.lms.submission.dto.GradeSubmissionRequest;
 import com.route.lms.submission.dto.SubmissionResponse;
 import com.route.lms.submission.entity.Submission;
 import com.route.lms.submission.entity.SubmissionStatus;
+import com.route.lms.submission.event.SubmissionGraded;
 import com.route.lms.submission.policy.FixedPenaltyStrategy;
 import com.route.lms.submission.policy.LatePolicyStrategyFactory;
 import com.route.lms.submission.policy.RejectLateStrategy;
@@ -28,9 +30,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -63,6 +67,9 @@ class SubmissionServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
     private LatePolicyStrategyFactory strategyFactory;
     private SubmissionService submissionService;
 
@@ -83,6 +90,7 @@ class SubmissionServiceTest {
                 enrollmentRepository,
                 userRepository,
                 strategyFactory,
+                eventPublisher,
                 FIXED_CLOCK
         );
 
@@ -432,6 +440,112 @@ class SubmissionServiceTest {
         assertThatThrownBy(() -> submissionService.getSubmission(404L, "student@route.com"))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .satisfies(ex -> assertThat(((ResourceNotFoundException) ex).getCode()).isEqualTo("SUBMISSION_NOT_FOUND"));
+    }
+
+    @Test
+    void gradeSubmissionByOwningInstructorOnTimePersistsAndPublishesEvent() {
+        Submission existing = existingSubmission(900L);
+        existing.setLate(false);
+        when(submissionRepository.findByIdWithDetails(900L)).thenReturn(Optional.of(existing));
+        when(userRepository.findByEmail("instructor@route.com")).thenReturn(Optional.of(ownerInstructor));
+        when(submissionRepository.saveAndFlush(any(Submission.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SubmissionResponse response = submissionService.gradeSubmission(
+                900L,
+                new GradeSubmissionRequest(new BigDecimal("88.50"), "Great job!"),
+                "instructor@route.com"
+        );
+
+        assertThat(response.score()).isEqualByComparingTo("88.50");
+        assertThat(response.finalScore()).isEqualByComparingTo("88.50");
+        assertThat(response.feedback()).isEqualTo("Great job!");
+        assertThat(response.status()).isEqualTo(SubmissionStatus.GRADED);
+
+        ArgumentCaptor<SubmissionGraded> eventCaptor = ArgumentCaptor.forClass(SubmissionGraded.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        SubmissionGraded published = eventCaptor.getValue();
+        assertThat(published.submissionId()).isEqualTo(900L);
+        assertThat(published.studentId()).isEqualTo(20L);
+        assertThat(published.assignmentId()).isEqualTo(50L);
+        assertThat(published.assignmentTitle()).isEqualTo("Assignment 1");
+        assertThat(published.finalScore()).isEqualByComparingTo("88.50");
+    }
+
+    @Test
+    void gradeSubmissionLateUnderFixedPenaltyAppliesPenaltyAndAllowsRegrading() {
+        assignment.setLatePolicy(LatePolicy.FIXED_PENALTY);
+        assignment.setPenaltyPercent(10);
+        Submission existing = existingSubmission(900L);
+        existing.setLate(true);
+        existing.setStatus(SubmissionStatus.GRADED);
+        existing.setScore(new BigDecimal("50.00"));
+        existing.setFinalScore(new BigDecimal("45.00"));
+
+        when(submissionRepository.findByIdWithDetails(900L)).thenReturn(Optional.of(existing));
+        when(userRepository.findByEmail("instructor@route.com")).thenReturn(Optional.of(ownerInstructor));
+        when(submissionRepository.saveAndFlush(any(Submission.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SubmissionResponse response = submissionService.gradeSubmission(
+                900L,
+                new GradeSubmissionRequest(new BigDecimal("90.00"), "Updated grade"),
+                "instructor@route.com"
+        );
+
+        assertThat(response.score()).isEqualByComparingTo("90.00");
+        assertThat(response.finalScore()).isEqualByComparingTo("81.00");
+        assertThat(response.feedback()).isEqualTo("Updated grade");
+        assertThat(response.status()).isEqualTo(SubmissionStatus.GRADED);
+        verify(eventPublisher).publishEvent(any(SubmissionGraded.class));
+    }
+
+    @Test
+    void gradeSubmissionRejectsNonOwnerInstructorStudentAndAdminWith403AndNoEvent() {
+        Submission existing = existingSubmission(900L);
+        when(submissionRepository.findByIdWithDetails(900L)).thenReturn(Optional.of(existing));
+
+        GradeSubmissionRequest req = new GradeSubmissionRequest(new BigDecimal("80.00"), "Feedback");
+
+        when(userRepository.findByEmail("other-instructor@route.com")).thenReturn(Optional.of(otherInstructor));
+        assertThatThrownBy(() -> submissionService.gradeSubmission(900L, req, "other-instructor@route.com"))
+                .isInstanceOf(AccessDeniedException.class);
+
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        assertThatThrownBy(() -> submissionService.gradeSubmission(900L, req, "student@route.com"))
+                .isInstanceOf(AccessDeniedException.class);
+
+        when(userRepository.findByEmail("admin@route.com")).thenReturn(Optional.of(admin));
+        assertThatThrownBy(() -> submissionService.gradeSubmission(900L, req, "admin@route.com"))
+                .isInstanceOf(AccessDeniedException.class);
+
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void gradeSubmissionRejectsMissingSubmissionAndInvalidScoresWithoutPublishingEvent() {
+        when(submissionRepository.findByIdWithDetails(404L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> submissionService.gradeSubmission(
+                404L, new GradeSubmissionRequest(new BigDecimal("50.00"), "ok"), "instructor@route.com"))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .satisfies(ex -> assertThat(((ResourceNotFoundException) ex).getCode()).isEqualTo("SUBMISSION_NOT_FOUND"));
+
+        Submission existing = existingSubmission(900L);
+        when(submissionRepository.findByIdWithDetails(900L)).thenReturn(Optional.of(existing));
+        when(userRepository.findByEmail("instructor@route.com")).thenReturn(Optional.of(ownerInstructor));
+
+        assertThatThrownBy(() -> submissionService.gradeSubmission(
+                900L, new GradeSubmissionRequest(null, "null score"), "instructor@route.com"))
+                .isInstanceOf(BusinessRuleException.class);
+
+        assertThatThrownBy(() -> submissionService.gradeSubmission(
+                900L, new GradeSubmissionRequest(new BigDecimal("-0.01"), "negative"), "instructor@route.com"))
+                .isInstanceOf(BusinessRuleException.class);
+
+        assertThatThrownBy(() -> submissionService.gradeSubmission(
+                900L, new GradeSubmissionRequest(new BigDecimal("100.01"), "exceeds max"), "instructor@route.com"))
+                .isInstanceOf(BusinessRuleException.class)
+                .satisfies(ex -> assertThat(((BusinessRuleException) ex).getCode()).isEqualTo("SCORE_EXCEEDS_MAX"));
+
+        verifyNoInteractions(eventPublisher);
     }
 
     private Submission existingSubmission(Long id) {

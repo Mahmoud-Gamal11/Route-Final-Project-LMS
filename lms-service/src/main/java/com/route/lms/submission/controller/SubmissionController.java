@@ -2,6 +2,7 @@ package com.route.lms.submission.controller;
 
 import com.route.lms.common.response.ApiResponse;
 import com.route.lms.submission.dto.CreateSubmissionRequest;
+import com.route.lms.submission.dto.GradeSubmissionRequest;
 import com.route.lms.submission.dto.SubmissionResponse;
 import com.route.lms.submission.service.SubmissionService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -16,6 +17,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,5 +53,17 @@ public class SubmissionController {
     ) {
         SubmissionResponse submission = submissionService.getSubmission(id, authentication.getName());
         return ResponseEntity.ok(ApiResponse.ok(submission));
+    }
+
+    @PutMapping("/submissions/{id}/grade")
+    @PreAuthorize("hasRole('INSTRUCTOR')")
+    @Operation(summary = "Grade a submission (owning course INSTRUCTOR only)")
+    public ResponseEntity<ApiResponse<SubmissionResponse>> gradeSubmission(
+            @PathVariable Long id,
+            @Valid @RequestBody GradeSubmissionRequest request,
+            Authentication authentication
+    ) {
+        SubmissionResponse graded = submissionService.gradeSubmission(id, request, authentication.getName());
+        return ResponseEntity.ok(ApiResponse.ok("Submission graded successfully", graded));
     }
 }
