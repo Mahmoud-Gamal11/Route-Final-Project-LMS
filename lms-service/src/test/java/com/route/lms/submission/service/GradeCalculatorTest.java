@@ -188,6 +188,47 @@ class GradeCalculatorTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void nullStudentIdThrowsIllegalArgumentException() {
+        Assignment a1 = assignment(1L, 100);
+
+        assertThatThrownBy(() -> gradeCalculator.calculateFinalGrade(null, List.of(a1), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void nullCohortAssignmentsThrowsIllegalArgumentException() {
+        assertThatThrownBy(() -> gradeCalculator.calculateFinalGrade(1L, null, List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void emptyCohortAssignmentsReturnsZeroWithScaleTwo() {
+        BigDecimal grade = gradeCalculator.calculateFinalGrade(1L, List.of(), List.of());
+
+        assertThat(grade).isEqualByComparingTo(new BigDecimal("0.00"));
+        assertThat(grade.scale()).isEqualTo(2);
+    }
+
+    @Test
+    void nullSubmissionsThrowsIllegalArgumentException() {
+        Assignment a1 = assignment(1L, 100);
+
+        assertThatThrownBy(() -> gradeCalculator.calculateFinalGrade(1L, List.of(a1), null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void emptySubmissionsIsAcceptedAndCountsAllAssignmentsAsZero() {
+        Assignment a1 = assignment(1L, 100);
+        Assignment a2 = assignment(2L, 50);
+
+        BigDecimal grade = gradeCalculator.calculateFinalGrade(1L, List.of(a1, a2), List.of());
+
+        assertThat(grade).isEqualByComparingTo(new BigDecimal("0.00"));
+        assertThat(grade.scale()).isEqualTo(2);
+    }
+
     private static User user(Long id) {
         User u = new User();
         u.setId(id);
