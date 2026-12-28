@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS cohort_report_view;
 DROP VIEW IF EXISTS cohort_report_view;
 
 CREATE VIEW cohort_report_view AS
