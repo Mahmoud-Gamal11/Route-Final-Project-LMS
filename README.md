@@ -85,7 +85,7 @@ In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route
 - **`lms-service`:** `http://localhost:8080/swagger-ui.html` (OpenAPI JSON: `/v3/api-docs`)
 - **`notification-service`:** `http://localhost:8081/swagger-ui.html` (OpenAPI JSON: `/v3/api-docs`)
 
-## 8. Currently Implemented Endpoints (Phases 1–7)
+## 8. Implemented Endpoints (Phases 1–10)
 
 | Method | Endpoint | Required Role | Description | Service |
 | :--- | :--- | :--- | :--- | :--- |
@@ -102,14 +102,45 @@ In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route
 | `GET` | `/api/v1/courses/{id}` | Authenticated | Get course details with ordered lessons (cached 10 min) | `lms-service` |
 | `POST` | `/api/v1/admin/cohorts` | `ADMIN` | Open a cohort for a `PUBLISHED` course | `lms-service` |
 | `PATCH` | `/api/v1/admin/cohorts/{id}/status` | `ADMIN` | Transition cohort status (`OPEN->IN_PROGRESS\|CANCELLED`, `IN_PROGRESS->CANCELLED`) | `lms-service` |
+| `POST` | `/api/v1/admin/cohorts/{id}/close` | `ADMIN` | Atomically grade active enrollments, issue certificates, and complete cohort | `lms-service` |
 | `POST` | `/api/v1/cohorts/{id}/enrollments` | `STUDENT` | Atomic enrollment checking 4 rules in order + `EnrollmentConfirmed` event | `lms-service` |
 | `DELETE` | `/api/v1/enrollments/{id}` | Owning `STUDENT` | Soft-withdraw (`WITHDRAWN`) if cohort is not `COMPLETED` | `lms-service` |
 | `GET` | `/api/v1/enrollments/me` | `STUDENT` | List student's enrollments with real `progressPercentage` | `lms-service` |
 | `GET` | `/api/v1/admin/cohorts/{id}/enrollments` | `ADMIN`, Course Instructor | Paginated cohort student roster | `lms-service` |
+| `GET` | `/api/v1/cohorts/{id}/leaderboard` | Cohort `STUDENT`, Course Instructor | Top 10 students sorted in Java (`finalGrade` desc, `fullName` asc) | `lms-service` |
 | `POST` | `/api/v1/enrollments/{id}/lessons/{lessonId}/complete` | Owning `STUDENT` | Idempotently mark lesson completed (`200 OK`) | `lms-service` |
+| `POST` | `/api/v1/cohorts/{id}/assignments` | Course Instructor | Create an assignment with `REJECT_LATE` or `FIXED_PENALTY` policy | `lms-service` |
+| `POST` | `/api/v1/assignments/{id}/submissions` | Active Cohort `STUDENT` | Submit an assignment (Strategy/Factory late policy enforcement) | `lms-service` |
+| `GET` | `/api/v1/submissions/{id}` | Owning `STUDENT`, Course Instructor, `ADMIN` | View submission details (`404` to unauthorized users) | `lms-service` |
+| `PUT` | `/api/v1/submissions/{id}/grade` | Course Instructor | Grade submission, compute `finalScore`, and dispatch `SubmissionGraded` | `lms-service` |
+| `GET` | `/api/v1/certificates/verify/{code}` | Public | Verify a certificate publicly by its 8-character code | `lms-service` |
+| `GET` | `/api/v1/admin/reports/cohorts?minEnrollments=5` | `ADMIN` | Spring JDBC (`JdbcTemplate`) cohort report from `cohort_report_view` (`minEnrollments >= 1`, sorted by `averageFinalGrade DESC NULLS LAST`) | `lms-service` |
+| `POST` | `/internal/notifications` | Internal (`X-Internal-Key`) | Receive sealed internal notification events (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) | `notification-service` |
 | `GET` | `/api/v1/notifications` | Authenticated | Paginated notifications for current user (`unreadOnly` filter) | `notification-service` |
 | `GET` | `/api/v1/notifications/unread-count` | Authenticated | Unread notification count for current user | `notification-service` |
 | `PATCH` | `/api/v1/notifications/{id}/read` | Owning User | Mark notification as read (404 for non-owners) | `notification-service` |
+
+### Cohort Report Endpoint Details (`GET /api/v1/admin/reports/cohorts`)
+- **Authorization:** `ADMIN` only (`401 UNAUTHORIZED` without token, `403 FORBIDDEN` for `STUDENT` and `INSTRUCTOR`).
+- **Query Parameter:** `minEnrollments` (required integer `>= 1`; missing, non-numeric, `0`, or negative returns `400 VALIDATION_ERROR`).
+- **Response:** Returns `ApiResponse<List<CohortReportResponse>>` (empty array `[]` when no cohorts meet the threshold), sorted by `averageFinalGrade DESC NULLS LAST, cohortId ASC`:
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "cohortId": 10,
+      "courseTitle": "Spring Boot Mastery",
+      "cohortName": "Spring Boot - Feb 2027",
+      "enrolledCount": 12,
+      "passedCount": 10,
+      "averageFinalGrade": 88.50
+    }
+  ],
+  "timestamp": "2027-04-01T12:00:00Z"
+}
+```
 
 ## 9. Testing
 
@@ -119,8 +150,8 @@ cd ../notification-service && mvn clean test
 ```
 
 Latest verified test counts (H2 `test` profile):
-- `lms-service`: **122 tests passing** (0 failures, 0 errors, 0 skipped)
-- `notification-service`: **3 tests passing** (0 failures, 0 errors, 0 skipped)
+- `lms-service`: **290 tests passing** (0 failures, 0 errors, 0 skipped)
+- `notification-service`: **9 tests passing** (0 failures, 0 errors, 0 skipped)
 
 ## 10. Important Technical Decisions
 
@@ -147,6 +178,7 @@ Latest verified test counts (H2 `test` profile):
 - **Why Course Details are Cached & Not Course Lists:** Course details are read frequently by `id` and evicted cleanly with `@CacheEvict(value = "courses", key = "#id")`. Course listings depend on combinations of `q`, `level`, `tag`, `page`, `size`, and `sort`, making cache key explosion and invalidation complex.
 - **Database-per-Service & Failure Isolation:** `lms-service` and `notification-service` own separate Oracle schemas; notification delivery failures never roll back LMS operations.
 - **AOP Slow-Method Logging:** `SlowServiceMethodAspect` logs a `WARN` with method signature and duration whenever any service method under `com.route.lms..service..*` exceeds `500 ms` (never logging arguments, passwords, or tokens).
+- **SQL Injection Prevention in Reports (`JdbcTemplate` + `?` Placeholders):** When an application builds SQL by concatenating untrusted user input directly into a SQL string (e.g., `"... HAVING MAX(enrolled_count) >= " + minEnrollments`), an attacker can supply SQL syntax (such as `0 OR 1=1`) that alters the intended query structure and causes unauthorized data access or unintended database behavior. The cohort report endpoint avoids this class of injection by using Spring JDBC (`JdbcTemplate`) with a fixed SQL statement and a `?` positional placeholder bound through a JDBC `PreparedStatement`, so the database driver treats the supplied parameter strictly as a data value rather than executable SQL syntax.
 
 ## 11. Bonus Features
 
