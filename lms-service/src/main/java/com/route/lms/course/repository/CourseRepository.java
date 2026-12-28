@@ -23,6 +23,6 @@ public interface CourseRepository extends JpaRepository<Course, Long>, JpaSpecif
 
     boolean existsByTitleIgnoreCaseAndIdNot(String title, Long id);
 
-    @Query("SELECT DISTINCT c FROM Course c JOIN FETCH c.instructor LEFT JOIN FETCH c.tags WHERE c.id = :id")
+    @Query("SELECT c FROM Course c JOIN FETCH c.instructor LEFT JOIN FETCH c.tags WHERE c.id = :id")
     Optional<Course> findByIdWithInstructorAndTags(@Param("id") Long id);
 }
