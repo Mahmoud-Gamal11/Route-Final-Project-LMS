@@ -177,3 +177,14 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **Java-Sorted Leaderboard (`GET /api/v1/cohorts/{id}/leaderboard`):** Accessible only to cohort students and the owning course instructor (`403` otherwise, `404` missing cohort). Top 10 students sorted strictly in Java with `Comparator` (`finalGrade` desc, `fullName` asc — zero SQL `ORDER BY`).
 - **Notification Integration:** `CertificateIssuedListener` (`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, no `fallbackExecution`) dispatches `CERTIFICATE_ISSUED` via `NotificationClient.sendCertificateIssuedAsync`, reusing the existing 5s `HttpClient`, virtual-thread executor, `Semaphore(5)`, and `X-Internal-Key` contract already handled by `notification-service`.
 - **Verification:** `lms-service`: **273/273** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`). `GradeCalculator.java` untouched. See `docs/PHASE_9_IMPLEMENTATION_REPORT.md`.
+
+---
+
+## Phase 10 — Cohort Reports (Spring JDBC) (Completed)
+
+- **Technology Decision:** Implemented using **Spring JDBC (`JdbcTemplate` + `RowMapper<CohortReportResponse>`)** per Task 9's explicit Spring JDBC requirement rather than a JPA `@Immutable` entity/repository. The existing Oracle view (`database/init/04-report-view.sql`) was preserved untouched.
+- **Architecture (`com.route.lms.report`):** `ReportController` (`GET /api/v1/admin/reports/cohorts?minEnrollments=5`, `@PreAuthorize("hasRole('ADMIN')")`) → `ReportService` → `CohortReportDao` (`JdbcTemplate` + `RowMapper<CohortReportResponse>`) → `cohort_report_view`.
+- **SQL Design:** Queries `cohort_report_view` with `GROUP BY` over all selected columns, `HAVING MAX(enrolled_count) >= ?` (positional JDBC `?` placeholder, zero SQL string concatenation), and `ORDER BY average_final_grade DESC NULLS LAST, cohort_id ASC` so unclosed cohorts with `NULL` average grades appear after graded cohorts.
+- **Validation & Exception Hardening:** `minEnrollments` is required and constrained with `@Min(1)`. `GlobalExceptionHandler` was hardened with targeted `400 VALIDATION_ERROR` handlers for `MissingServletRequestParameterException`, `MethodArgumentTypeMismatchException`, `jakarta.validation.ConstraintViolationException`, and `HandlerMethodValidationException`.
+- **H2 View Testing & Limitations:** `CohortReportDaoTest` and `CohortReportIntegrationTest` initialize `cohort_report_view` in H2 Oracle compatibility mode via `lms-service/src/test/resources/sql/cohort-report-view-h2.sql` and execute the real JDBC SQL query end-to-end. Live Oracle 26ai Free execution remains `NOT VERIFIED` in automated CI.
+- **Verification:** `lms-service`: **290/290** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).
