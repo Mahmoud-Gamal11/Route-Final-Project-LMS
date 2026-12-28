@@ -1,38 +1,38 @@
-# Route LMS — Phase 11.5 Docker Compose & Deployment Hardening Report
+# Route LMS — Phase 11 Docker Compose & Deployment Report (Corrective Pass)
 
 **Date:** 2026-12-28  
 **Files Audited:** `docker-compose.yml`, `lms-service/Dockerfile`, `notification-service/Dockerfile`, `.github/workflows/ci.yml`, `.env.example`
 
 ---
 
-## 1. Docker & Compose Audit Checklist
+## 1. Docker & Compose Verification
 
-| Check | Status | Evidence |
-|---|---|---|
-| Multi-stage Dockerfiles (`maven:3.9.9-eclipse-temurin-21` → `eclipse-temurin:21-jre-alpine`) | **PASS** | Both `lms-service/Dockerfile` and `notification-service/Dockerfile` |
-| Non-root container user | **PASS** | `addgroup -S app && adduser -S app -G app` + `USER app` in both Dockerfiles |
-| Exposed ports (`8080`, `8081`, `1521`, `6379`) | **PASS** | Configured in Dockerfiles and `docker-compose.yml` |
-| Health checks & `depends_on` readiness | **PASS** | `oracle-db` (`healthcheck.sh`, 45s start period), `redis` (`redis-cli ping`); `lms-service` waits for both `service_healthy`; `notification-service` waits for `oracle-db` `service_healthy` |
-| Persistent volumes & isolated bridge network | **PASS** | `oracle_data`, `redis_data`, `route-lms-net` (`driver: bridge`) |
-| Secrets safety | **PASS** | Required env vars (`ORACLE_SYS_PASSWORD`, `LMS_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `JWT_SECRET`, `INTERNAL_API_KEY`) use `${VAR:?required}`; `.env` is gitignored |
-| `docker compose config` validation | **PASS** | Executed locally with Docker Compose v5.8.1 → `COMPOSE_CONFIG_EXIT=0` |
-| Docker image builds (`lms-service`, `notification-service`) | **PASS** | Verified in GitHub Actions CI (`build-lms-service` and `build-notification-service`) |
+- **Docker Engine / Compose:** Docker `29.10.2`, Docker Compose `v5.8.1`.
+- **`docker compose config --quiet`:** `EXIT=0` (valid).
+- **Multi-stage Non-Root Dockerfiles:** Both `lms-service/Dockerfile` and `notification-service/Dockerfile` build with `maven:3.9.9-eclipse-temurin-21` and run on `eclipse-temurin:21-jre-alpine` as non-root `USER app`.
+- **Docker Image Builds:** Verified in GitHub Actions CI (`build-lms-service` and `build-notification-service`).
+- **Live Inter-Service Runtime Verification:** Executed live `lms-service:8080` + `notification-service:8081` + Docker `redis:7-alpine:6379` + local Oracle 26ai `:1521` together:
+  - Both services passed `ddl-auto=validate`.
+  - `POST /internal/notifications` without `X-Internal-Key` returned `401`.
+  - Student enrollment triggered `EnrollmentConfirmedListener` (`AFTER_COMMIT`) → `NotificationClient` (`virtual-59`) → HTTP dispatch to `notification-service:8081` (`Dispatched ENROLLMENT_CONFIRMED notification for referenceId=1`) → persisted in `NOTIFY.NOTIFICATIONS`.
 
 ---
 
-## 2. Runtime Verification Status & Environment Limitation
+## 2. Port 1521 Conflict & Cloud Deployment Blocker (Honest Disclosure)
 
-- **Verified Locally:** Docker Desktop `29.10.2`, Docker Compose `v5.8.1`, `docker compose config --quiet` (exit 0), `redis:7-alpine` container runtime (`PING`/`SET`/`TTL`/`DEL`).
-- **Not Executed Locally (`docker compose up --build` full stack):** Port `1521` on this workstation is actively occupied by the local Oracle AI Database 26ai Free Windows service (`ORACLE_1521=True`). Starting Docker's `oracle-db` container bound to `1521:1521` without stopping the local Oracle service causes a host port conflict.
-- **Cloud Deployment (Task 13, PDF p. 14):** **NOT DEPLOYED** — no cloud VM (Oracle Cloud / AWS EC2) or hosting credentials are available in this environment. No public Swagger URL is fabricated.
+- **Local `docker compose up` Full Stack:** Not started locally because the owner's Windows Oracle AI Database 26ai Free service actively occupies host port `1521` (preserved untouched per owner instruction). On any clean Docker host (or by overriding the host port mapping), run `docker compose up --build -d`.
+- **Cloud Deployment & Public Swagger URL (Task 13, PDF p. 14):** **NOT DEPLOYED** — no cloud VM (Oracle Cloud / AWS EC2) or hosting credentials exist in this environment. No public Swagger URL is fabricated.
 
-### Reproducible Full-Stack Docker Compose Startup (On Any Clean Host or After Stopping Local Oracle)
+### Reproducible Cloud Deployment Steps (4 GB+ RAM Server)
 ```bash
+git clone https://github.com/Mahmoud-Gamal11/Route-Final-Project-LMS.git
+cd Route-Final-Project-LMS
 cp .env.example .env
-# Edit .env with strong passwords and JWT_SECRET (>= 32 chars)
+# Edit .env with strong ORACLE_SYS_PASSWORD, LMS_DB_PASSWORD, NOTIFY_DB_PASSWORD,
+# JWT_SECRET (>= 32 chars), INTERNAL_API_KEY, and SPRING_PROFILES_ACTIVE=prod
 docker compose up --build -d
 docker compose ps
-# Verify Swagger UI:
-# http://localhost:8080/swagger-ui.html
-# http://localhost:8081/swagger-ui.html
+# Public Swagger UIs (expose 8080/8081 via firewall; keep 1521 and 6379 private):
+# http://<SERVER_IP>:8080/swagger-ui.html
+# http://<SERVER_IP>:8081/swagger-ui.html
 ```

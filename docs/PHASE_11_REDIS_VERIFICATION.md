@@ -1,47 +1,29 @@
-# Route LMS — Phase 11.4 Redis Runtime & Cache Verification Report
+# Route LMS — Phase 11 Redis Runtime & Cache Verification Report (Corrective Pass)
 
 **Date:** 2026-12-28  
-**Cache Component:** `lms-service/src/main/java/com/route/lms/config/CacheConfig.java`
+**Live Runtime:** Docker `redis:7-alpine` (`localhost:6379`) + live `lms-service:8080` (`dev` profile) + live Oracle 26ai (`localhost:1521/FREEPDB1`)
 
 ---
 
-## 1. Configuration Audit
+## 1. Live Application ↔ Redis Verification Results
 
-- **Cache Name:** `courses` (`CacheConfig.COURSES_CACHE`)
-- **TTL:** `Duration.ofMinutes(10)` (10 minutes)
-- **Null Caching:** Disabled (`.disableCachingNullValues()`)
-- **Serialization:** `GenericJackson2JsonRedisSerializer` with `JavaTimeModule` (ISO-8601 dates, no timestamps)
-- **Cached Endpoint:** `GET /api/v1/courses/{id}` (`@Cacheable(value = "courses", key = "#id")`)
-- **Eviction Hooks (`@CacheEvict(value = "courses", key = "#id")`):**
-  - `PUT /api/v1/courses/{id}` (course update)
-  - `POST /api/v1/courses/{id}/lessons` (lesson added)
-  - `PATCH /api/v1/courses/{id}/publish` (course published)
-  - `PATCH /api/v1/courses/{id}/archive` (course archived)
-- **Sensitive Data Check:** Only public/catalog course details (`CourseDetailsResponse`) are cached; no passwords, tokens, or PII are stored in Redis.
+Executed against running `lms-service:8080` connected to `redis:7-alpine`:
 
----
-
-## 2. Verification Results
-
-1. **Automated Cache Hit & Eviction Verification (`CourseQueryAndCacheIntegrationTest`):**
-   - Verified in Spring `test` profile (`spring.cache.type=simple`):
-     - Second call to `courseService.getCourseDetails(courseId, email)` executes **0 SQL statements** (`stats.getPrepareStatementCount() == 0`).
-     - Updating a course evicts `courses::courseId` and next read returns fresh data.
-     - Adding a lesson evicts `courses::courseId` and next read returns updated ordered lessons.
-2. **Live Redis 7 Container Verification (Docker `redis:7-alpine`):**
-   - Started `redis:7-alpine` on port `6379` via Docker.
-   - Verified `redis-cli PING` → `PONG`, `SET courses::test-key ok EX 600` → `OK`, `TTL courses::test-key` → `600`, `DEL courses::test-key` → `1`.
-   - Cleanly stopped and removed temporary verification container.
+| Step | Action | Observed Result |
+|---|---|---|
+| 1 | `redis-cli PING` | `PONG` |
+| 2 | `redis-cli FLUSHDB` + 1st `GET /api/v1/courses/1` (JWT) | `200 OK` (`Java 21 Fundamentals`) — cache miss loaded from Oracle |
+| 3 | `redis-cli KEYS "courses::*"` | `courses::1` |
+| 4 | `redis-cli TTL "courses::1"` | `600` (10-minute TTL verified) |
+| 5 | 2nd `GET /api/v1/courses/1` (JWT) | `200 OK` (`Java 21 Fundamentals`) — served from Redis cache |
+| 6 | `PUT /api/v1/courses/1` (Admin JWT) | `200 OK` (`COURSE_1_UPDATED=True`) |
+| 7 | `redis-cli KEYS "courses::*"` after update | *(empty)* — `courses::1` evicted cleanly by `@CacheEvict` |
 
 ---
 
-## 3. Honest Runtime Limitation & Local Verification Command
+## 2. Automated Cache & Eviction Tests
 
-- **Not Yet Executed Together:** Running `lms-service` live against the running `redis:7-alpine` container and inspecting `redis-cli KEYS "courses::*"` after two HTTP calls to `GET /api/v1/courses/{id}` was not executed in this phase (since live `lms-service` startup requires aligning local Oracle `submissions` precision first or running full `docker compose up`).
-- **Reproducible Live Verification Steps:**
-  ```powershell
-  docker run -d --name route-lms-redis -p 6379:6379 redis:7-alpine
-  # Start lms-service (dev profile), call GET /api/v1/courses/1 twice with JWT, then:
-  docker exec route-lms-redis redis-cli KEYS "courses::*"
-  docker exec route-lms-redis redis-cli TTL "courses::1"
-  ```
+`CourseQueryAndCacheIntegrationTest` (7/7 passing) also verifies:
+- 0 SQL statements on second `getCourseDetails` call (`stats.getPrepareStatementCount() == 0`).
+- Eviction on `updateCourse` and `addLesson`.
+- Only non-sensitive `CourseDetailsResponse` DTOs are cached; no passwords, tokens, or PII are stored in Redis.
