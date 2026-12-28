@@ -24,7 +24,7 @@ Route LMS provides a backend API where admins manage instructors, cohorts, and r
                 │  Spring Boot 3.4 │   │  POST /internal/...      │
                 └───┬──────────┬───┘   │  (X-Internal-Key, async) │
                     │          │       └────────────┬─────────────┘
-        @Cacheable  │          │ JPA / JDBC         │ JPA
+        @Cacheable  │          │ Spring Data JPA    │ Spring Data JPA
         (courses,   ▼          ▼                    ▼
          10m TTL) ┌─────┐  ┌──────────────────────────────────────┐
                   │Redis│  │     Oracle 23ai / 26ai Free (1521)   │
@@ -94,27 +94,40 @@ route-lms-backend/
 Copy `.env.example` to `.env` (never commit `.env`) and set credentials/secrets:
 - `LMS_DB_PASSWORD`, `NOTIFY_DB_PASSWORD`, `JWT_SECRET`, `INTERNAL_API_KEY`, `CORS_ALLOWED_ORIGINS`
 
-### Docker Compose
+### Docker Compose & Windows Local Setup Guide
+
+`docker-compose.yml` is designed for **self-contained full-stack deployment**: it starts `oracle-db` (`gvenzl/oracle-free:23-slim-faststart`, port `1521`), `redis` (`redis:7-alpine`, port `6379`), `lms-service` (`8080`), and `notification-service` (`8081`) on an isolated `route-lms-net` bridge network, with `lms-service` waiting for healthy `oracle-db` and `redis`, and `notification-service` waiting for healthy `oracle-db`.
+
+#### Mode 1 — Full Containerized Stack (Clean Host where Port 1521 is Free)
 ```bash
 cp .env.example .env
-docker compose up --build
+# Edit .env with strong ORACLE_SYS_PASSWORD, LMS_DB_PASSWORD, NOTIFY_DB_PASSWORD, JWT_SECRET, INTERNAL_API_KEY
+docker compose config --quiet        # Safe: validates YAML & env substitution only
+docker compose up --build -d         # Starts Oracle, Redis, lms-service, notification-service
+docker compose ps                    # Check service health
+docker compose stop lms-service notification-service redis  # Safe: stops containers without deleting volumes
 ```
+> **WARNING — Data Preservation:** Never run `docker compose down -v` unless you intentionally want to delete the `oracle_data` and `redis_data` volumes.
 
-### Local Development Profile (`dev`)
-In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route.com`), 2 instructors (`instructor1@route.com`, `instructor2@route.com`), 5 students (`student1@route.com`..`student5@route.com`), 3 published courses (3 lessons each), and 1 open cohort (password: `RoutePass123`).
-
+#### Mode 2 — Windows Local Development (When Local Oracle 26ai Already Uses Port 1521)
+If Oracle AI Database 26ai Free is already installed as a Windows service on `localhost:1521/FREEPDB1`, **do not stop or reconfigure your Windows Oracle service** and do not start `docker-compose.yml`'s `oracle-db` container on port `1521` (which would cause a port conflict). Instead:
+1. Start only Redis via Docker: `docker run -d --name route-lms-redis -p 6379:6379 redis:7-alpine`
+2. Run both Spring Boot services locally against `localhost:1521/FREEPDB1` and `localhost:6379`:
 ```powershell
 # PowerShell helper (sets Java 21 + loads .env)
 .\scripts\run-local.ps1 -Service notification
 .\scripts\run-local.ps1 -Service lms
 ```
+3. To stop only the Redis helper container safely: `docker stop route-lms-redis && docker rm route-lms-redis`.
+
+In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route.com`), 2 instructors (`instructor1@route.com`, `instructor2@route.com`), 5 students (`student1@route.com`..`student5@route.com`), 3 published courses (3 lessons each), and 1 open cohort (password: `RoutePass123`).
 
 ## 7. API Documentation (Swagger UI)
 
 - **`lms-service`:** `http://localhost:8080/swagger-ui.html` (OpenAPI JSON: `/v3/api-docs`)
 - **`notification-service`:** `http://localhost:8081/swagger-ui.html` (OpenAPI JSON: `/v3/api-docs`)
 
-## 8. Implemented Endpoints (Phases 1–10)
+## 8. Implemented Endpoints (Phases 1–11)
 
 | Method | Endpoint | Required Role | Description | Service |
 | :--- | :--- | :--- | :--- | :--- |
@@ -199,9 +212,9 @@ Latest verified test counts (H2 `test` profile):
   select l1_0.course_id,l1_0.id,l1_0.content,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 where l1_0.course_id=? order by l1_0.order_index
   ```
 
-  After (2 statements):
+  After (2 statements — `DISTINCT` was later removed in Phase 11 for Oracle `ORA-22848` CLOB compatibility; Hibernate 6 deduplicates `JOIN FETCH` automatically):
   ```sql
-  select distinct c1_0.id,c1_0.created_at,c1_0.description,c1_0.instructor_id,i1_0.id,i1_0.created_at,i1_0.email,i1_0.full_name,i1_0.password,i1_0.phone,i1_0.role,c1_0.course_level,c1_0.prerequisite_id,c1_0.status,t1_0.course_id,t1_1.id,t1_1.name,c1_0.title,c1_0.updated_at from courses c1_0 join users i1_0 on i1_0.id=c1_0.instructor_id left join course_tags t1_0 on c1_0.id=t1_0.course_id left join tags t1_1 on t1_1.id=t1_0.tag_id where c1_0.id=?
+  select c1_0.id,c1_0.created_at,c1_0.description,c1_0.instructor_id,i1_0.id,i1_0.created_at,i1_0.email,i1_0.full_name,i1_0.password,i1_0.phone,i1_0.role,c1_0.course_level,c1_0.prerequisite_id,c1_0.status,t1_0.course_id,t1_1.id,t1_1.name,c1_0.title,c1_0.updated_at from courses c1_0 join users i1_0 on i1_0.id=c1_0.instructor_id left join course_tags t1_0 on c1_0.id=t1_0.course_id left join tags t1_1 on t1_1.id=t1_0.tag_id where c1_0.id=?
   select l1_0.id,l1_0.content,l1_0.course_id,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 join courses c1_0 on c1_0.id=l1_0.course_id where c1_0.id=? order by l1_0.order_index
   ```
 - **Why Course Details are Cached & Not Course Lists:** Course details are read frequently by `id` and evicted cleanly with `@CacheEvict(value = "courses", key = "#id")`. Course listings depend on combinations of `q`, `level`, `tag`, `page`, `size`, and `sort`, making cache key explosion and invalidation complex.
@@ -209,20 +222,44 @@ Latest verified test counts (H2 `test` profile):
 - **AOP Slow-Method Logging:** `SlowServiceMethodAspect` logs a `WARN` with method signature and duration whenever any service method under `com.route.lms..service..*` exceeds `500 ms` (never logging arguments, passwords, or tokens).
 - **SQL Injection Prevention in Reports (`@Query` + `:minEnrollments` Named Parameter):** When an application builds SQL or JPQL by concatenating untrusted user input directly into the query string (e.g., `"... WHERE r.enrolledCount >= " + minEnrollments`), an attacker can inject query syntax (such as `0 OR 1=1`) that alters the intended query structure and causes unauthorized data access or unintended database behavior. The cohort report endpoint prevents this class of injection by mapping `cohort_report_view` to a read-only `@Immutable` JPA entity (`CohortReportView`) and binding `:minEnrollments` as a named parameter in a fixed Spring Data JPA `@Query`, which Hibernate compiles into a parameterized JDBC `PreparedStatement` so the database driver treats the value strictly as data rather than executable SQL syntax.
 
-## 11. Bonus Features
+## 11. Bonus Features (Phase 12 — Not Yet Implemented)
 
 - **Implemented:** None
-- **Not Implemented (Optional):** API Gateway, Refresh Tokens, Auth Service, AI Assistant (`assistant-service`), Last-Seat Optimistic Locking, Email Notifications, Testcontainers.
+- **Not Implemented (Optional — Scheduled for Phase 12):**
+  1. API Gateway (Spring Cloud Gateway)
+  2. Refresh Tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout`)
+  3. Separate Auth Service (`auth-service`, port 8083)
+  4. AI Assistant (`assistant-service`, port 8082, Spring AI)
+  5. Last-Seat Concurrency Protection (`@Version` optimistic locking)
+  6. Email Notifications (Spring Mail + MailHog)
+  7. Testcontainers (Oracle + Redis)
 
-## 12. Deployment Status & Live Demo Guide
+## 12. Deployment Status, Cloud Readiness Checklist & Live Demo Guide
 
+- **Cloud Deployment:** **Not completed** (deployment VM / cloud hosting credentials are not currently available).
+- **Public Swagger UI:** **Not available yet** (no public URL fabricated).
+- **Verified Local Swagger UIs:**
+  - `http://localhost:8080/swagger-ui.html` (`lms-service`)
+  - `http://localhost:8081/swagger-ui.html` (`notification-service`)
 - **Automated Tests (Local & CI):** Verified — `lms-service` (**292/292**) and `notification-service` (**9/9**) pass; both multi-stage non-root Docker images build in GitHub Actions CI.
-- **Live Oracle 26ai Free (`localhost:1521/FREEPDB1`):** **Verified live** — `LMS.SUBMISSIONS.SCORE`/`FINAL_SCORE` migrated to `NUMBER(12,2)`; both `lms-service` (`LMS`, including `@Immutable CohortReportView`) and `notification-service` (`NOTIFY`) booted cleanly with `spring.jpa.hibernate.ddl-auto=validate`; fixed real Oracle-only `ORA-22848` CLOB `DISTINCT` bugs; live `GET /api/v1/admin/reports/cohorts?minEnrollments=1` verified via JPA against real `LMS.COHORT_REPORT_VIEW`.
+- **Live Oracle 26ai Free (`localhost:1521/FREEPDB1`):** **Verified live** — `LMS.SUBMISSIONS.SCORE`/`FINAL_SCORE` migrated to `NUMBER(12,2)`; both `lms-service` (`LMS`, including `@Immutable CohortReportView`) and `notification-service` (`NOTIFY`) booted cleanly with `spring.jpa.hibernate.ddl-auto=validate`; live `GET /api/v1/admin/reports/cohorts?minEnrollments=1` verified via JPA against real `LMS.COHORT_REPORT_VIEW`.
 - **Live Redis 7 (`redis:7-alpine` + `lms-service:8080`):** **Verified live** — 1st `GET /api/v1/courses/1` created Redis key `courses::1` with `TTL=600`; 2nd call hit cache; `PUT /api/v1/courses/1` evicted `courses::1` cleanly.
 - **Live Inter-Service HTTP (`lms-service:8080` → `notification-service:8081`):** **Verified live** — `POST /internal/notifications` without `X-Internal-Key` returned `401`; real student enrollment triggered `EnrollmentConfirmedListener` (`AFTER_COMMIT`) → `NotificationClient` (virtual thread) → HTTP dispatch to `notification-service:8081` → persisted in `NOTIFY.NOTIFICATIONS`.
-- **Docker Compose:** `docker compose config` validated (exit 0). Full local `docker compose up` was not run because the local Windows Oracle service occupies host port `1521` (preserved untouched).
-- **Cloud Deployment & Public Swagger URL:** **Not yet deployed** (no cloud VM / hosting credentials available in this environment). To deploy to a 4 GB+ RAM cloud server (Oracle Cloud / AWS EC2):
-  1. Clone the repository and copy `.env.example` to `.env` with strong production credentials and `SPRING_PROFILES_ACTIVE=prod`.
-  2. Run `docker compose up --build -d` and verify `docker compose ps`.
-  3. Open `http://<SERVER_IP>:8080/swagger-ui.html` and `http://<SERVER_IP>:8081/swagger-ui.html`.
-- **Live Demo Flow (Postman):** Import `postman/Route-LMS.postman_collection.json` and `postman/Route-LMS.postman_environment.json`, run **Login** (auto-saves `accessToken`), then walk through Folders 1–11 (Register → Courses → Cohorts → Enrollments → Progress → Assignments → Submissions → Grading → Cohort Closure → Public Certificate Verification → Leaderboard → Admin JPA Report).
+- **Docker Compose:** `docker compose config` validated (exit 0). Full local `docker compose up` was **not** executed because the local Windows Oracle service occupies host port `1521` (preserved untouched).
+
+### Cloud Deployment Readiness Checklist
+- [ ] Cloud hosting provider selected (4 GB+ RAM VM, e.g., Oracle Cloud / AWS EC2)
+- [ ] VM / container hosting provisioned
+- [ ] Oracle hosting and connectivity planned (`oracle-db` container or managed Oracle)
+- [ ] Redis hosting planned (`redis` container or managed Redis)
+- [ ] Production environment variables and secrets configured securely in `.env` (`SPRING_PROFILES_ACTIVE=prod`)
+- [ ] Network/firewall rules configured (expose `8080`/`8081` only; keep `1521` and `6379` private)
+- [ ] Both services deployed via `docker compose up --build -d`
+- [ ] Service health checks verified (`docker compose ps`)
+- [ ] Swagger endpoints publicly reachable and URLs recorded in `README.md`
+- [x] Database initialization scripts & `ddl-auto=validate` verified (live local Oracle 26ai)
+- [ ] Production logs and monitoring checked
+- [ ] End-to-end cloud smoke tests completed
+
+### Live Demo Flow (Postman)
+Import `postman/Route-LMS.postman_collection.json` and `postman/Route-LMS.postman_environment.json`, run **Login** (auto-saves `accessToken`), then walk through Folders 1–11 (Register → Courses → Cohorts → Enrollments → Progress → Assignments → Submissions → Grading → Cohort Closure → Public Certificate Verification → Leaderboard → Admin JPA Report).
