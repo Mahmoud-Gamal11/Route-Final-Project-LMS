@@ -95,7 +95,9 @@ The project consists of **exactly two mandatory Spring Boot services**:
 
 ---
 
-## G. Optional Bonus Features (Out of Mandatory Scope)
+## G. Optional Bonus Features (Phase 12 — Out of Mandatory Scope, Not Yet Implemented)
+
+The following seven optional bonus features from the official PDF (pp. 14–16) are **Not Implemented** and reserved for **Phase 12**:
 
 1. **API Gateway:** Spring Cloud Gateway routing `/api/v1/notifications/**` and `/api/**`.
 2. **Refresh Tokens:** `RefreshToken` entity, 15-min access token, `/auth/refresh`, `/auth/logout`.
@@ -107,18 +109,19 @@ The project consists of **exactly two mandatory Spring Boot services**:
 
 ---
 
-## H. Phase Completion Status
+## H. Authoritative Phase Completion Status
 
-| Phase | Scope | Status | Notes |
+Every mandatory implementation phase appears exactly once below, distinguishing **Implemented**, **Tested**, **CI Verified**, **Live Integration Verified**, **Deployment Verified**, **Documented Limitation**, and **Not Implemented**:
+
+| Phase | Scope | Status | Verification Evidence & Notes |
 | :--- | :--- | :--- | :--- |
-| **Phases 1–3** | Foundation, Oracle schemas, Docker Compose, security & error base | **Completed** | Verified against local Oracle 23.26 |
-| **Phase 4** | Authentication, JWT, Users, Lockout | **Completed** | Unit, MockMvc & live Oracle verified |
-| **Phase 5** | Course Catalog, Lessons, Tags, N+1 fix, Redis Cache | **Completed** | Unit, integration & WebMvc verified; live Redis pending local Redis |
-| **Phase 6** | Cohorts & Enrollment, Observer (`EnrollmentConfirmed`) | **Completed** | Unit & WebMvc verified |
-| **Phase 7** | Lesson Progress & `progressPercentage` | **Completed** | Unit, WebMvc & concurrent integration verified |
-| **Phase 8** | Assignments, Submissions, Strategy/Factory, Grading, `GradeCalculator` (TDD), Notification HTTP Integration | **Completed** | PRs #1–#7 merged; `GradeCalculator` TDD, Strategy/Factory, grading + `SubmissionGraded` AFTER_COMMIT |
-| **Phase 9** | Close Cohort, Certificate Builder, Public Verification, Java-Sorted Leaderboard | **Completed** | PR #8 merged; atomic rollback verified; `CertificateIssued` AFTER_COMMIT |
-| **Phase 10** | Cohort Reports (`GET /api/v1/admin/reports/cohorts?minEnrollments=5`) — initially Spring JDBC, corrected in Phase 11 to `@Immutable` JPA view per Nov 27, 2026 PDF | **Completed (Reconciled)** | PR #9 merged; refactored to `@Immutable` `CohortReportView` + `CohortReportRepository` (`:minEnrollments`) in Phase 11 corrective pass |
-| **Phase 11** | Final Integration & Corrective Pass (`@Immutable` JPA reporting, `EnrollmentConfirmed` notification dispatch, Oracle `ORA-22848` CLOB fix, Full-Journey `@SpringBootTest`, Live Oracle + Redis + HTTP verification, ERD) | **Completed** | `feature/phase-11-corrective-pass`; **292** LMS + **9** Notification tests passing |
-| **Phase 10** | Notification ingestion (`POST /internal/notifications`), LMS async sender, AOP `> 500ms` | **Partially Completed** | `NotificationController` (read/mark-read) & `InternalKeyFilter` exist; internal endpoint, async sender & AOP pending |
-| **Phase 11** | Full-journey `@SpringBootTest`, ERD diagram, cloud deployment | **Not Started** | Pending completion of Phases 8–10 |
+| **Phases 1–3** | Foundation, Oracle schemas (`LMS` & `NOTIFY`), Dockerfiles, Docker Compose, security & error base | **Implemented · Tested · CI Verified · Live Integration Verified** | Verified on live Oracle 26ai (`ddl-auto=validate`); `docker compose config` exit 0; CI builds both non-root Docker images |
+| **Phase 4** | Authentication (`register`/`login`), JWT, Users, 5-fail/15m Lockout, `@EgyptianMobile` | **Implemented · Tested · CI Verified · Live Integration Verified** | Unit, MockMvc, FullJourney & live Oracle 26ai HTTP verified |
+| **Phase 5** | Course Catalog, Lessons, Tags, N+1 fix, Redis Cache (`courses`, 10m TTL + `@CacheEvict`) | **Implemented · Tested · CI Verified · Live Integration Verified** | Unit, MockMvc, `CourseQueryAndCacheIntegrationTest`, live Oracle 26ai (`ORA-22848` fixed) & live Redis 7 (`courses::1`, `TTL=600`, evicted on update) verified |
+| **Phase 6** | Cohorts & Enrollment (4-rule atomic enroll), Observer (`EnrollmentConfirmed`), Withdraw, Roster | **Implemented · Tested · CI Verified · Live Integration Verified** | Unit, MockMvc, FullJourney & live `lms-service:8080` → `notification-service:8081` HTTP verified |
+| **Phase 7** | Idempotent Lesson Progress & rounded `progressPercentage` | **Implemented · Tested · CI Verified** | Unit, MockMvc, `LessonProgressIntegrationTest` & FullJourney verified |
+| **Phase 8** | Assignments, Submissions (Strategy/Factory/`@Qualifier`), Grading, `GradeCalculator` (TDD), Notification HTTP Integration | **Implemented · Tested · CI Verified** | PRs #1–#7 merged; `GradeCalculatorTest` (18), `SubmissionGradingIntegrationTest`, `NotificationClientTest` (7), `InternalNotificationControllerTest` (6) |
+| **Phase 9** | Atomic Close Cohort, Certificate Builder, `CertificateIssued` (`AFTER_COMMIT`), Public Verification, Java-Sorted Leaderboard | **Implemented · Tested · CI Verified** | PR #8 merged; `CohortClosureAtomicityIntegrationTest` proves commit + real rollback with 0 notifications |
+| **Phase 10** | Cohort Reports (`GET /api/v1/admin/reports/cohorts?minEnrollments=5`) — reconciled to `@Immutable` `CohortReportView` + JPA `CohortReportRepository` (`:minEnrollments`) | **Implemented · Tested · CI Verified · Live Integration Verified** | PR #9 merged; refactored from JDBC to `@Immutable` JPA in Phase 11 corrective pass to match Nov 27, 2026 PDF p. 11; verified on H2 view & live Oracle 26ai (`200 OK`) |
+| **Phase 11** | Final Integration & Corrective Pass (`EnrollmentConfirmed` HTTP dispatch, `@Immutable` JPA reporting, Oracle `ORA-22848` CLOB fix, `FullJourneyIntegrationTest`, `docs/erd.png`, Live Oracle + Redis + HTTP verification) | **Implemented · Tested · CI Verified · Live Integration Verified · Documented Limitation** | Merged to `main` (`a953dce`); **292/292** `lms-service` + **9/9** `notification-service` tests passing; CI Run `52314332085` green. **Documented Limitations:** full local `docker compose up` skipped to preserve host Oracle on port `1521`; cloud VM deployment & public Swagger URL not completed yet (no cloud credentials) |
+| **Phase 12** | Seven Optional Bonus Features (API Gateway, Refresh Tokens, Auth Service, AI Assistant, `@Version` Last-Seat, Email/MailHog, Testcontainers) | **Not Implemented** | Optional bonus scope; scheduled after Final Documentation & Deployment Readiness gate |
