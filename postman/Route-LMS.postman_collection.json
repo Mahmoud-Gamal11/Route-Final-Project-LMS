@@ -523,6 +523,93 @@
           }
         }
       ]
+    },
+    {
+      "name": "10. Cohort Closure, Certificates & Leaderboard",
+      "item": [
+        {
+          "name": "Close Cohort — ADMIN (200 / 401 / 403 / 404 / 409)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/close",
+            "description": "ADMIN only. Atomically calculates final grades for all ACTIVE enrollments via GradeCalculator, transitions >= 60.00 to PASSED (issuing an immutable Certificate via Builder with 8-char [A-Z0-9] code) and < 60.00 to FAILED, leaves WITHDRAWN untouched, transitions cohort from IN_PROGRESS to COMPLETED, and publishes CertificateIssued AFTER_COMMIT."
+          }
+        },
+        {
+          "name": "Close Cohort — Non-ADMIN Forbidden (403)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{lmsBaseUrl}}/api/v1/admin/cohorts/{{cohortId}}/close",
+            "description": "Run with a STUDENT or INSTRUCTOR token to verify HTTP 403 FORBIDDEN."
+          }
+        },
+        {
+          "name": "Verify Certificate — Public (200)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{lmsBaseUrl}}/api/v1/certificates/verify/{{verificationCode}}",
+            "description": "Public endpoint (no JWT required). Returns studentName, courseTitle, finalGrade, and issuedAt."
+          }
+        },
+        {
+          "name": "Verify Certificate — Unknown Code (404)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{lmsBaseUrl}}/api/v1/certificates/verify/UNKNOWN1",
+            "description": "Public endpoint. Unknown verification code returns HTTP 404 CERTIFICATE_NOT_FOUND."
+          }
+        },
+        {
+          "name": "Get Cohort Leaderboard — Cohort Student / Owning Instructor (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/leaderboard",
+            "description": "Accessible ONLY to students of the cohort and the owning course instructor. Returns top 10 students sorted strictly in Java (Comparator: finalGrade desc, fullName asc)."
+          }
+        },
+        {
+          "name": "Get Cohort Leaderboard — Unauthorized User (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{lmsBaseUrl}}/api/v1/cohorts/{{cohortId}}/leaderboard",
+            "description": "Run with an unrelated student, non-owning instructor, or ADMIN token to verify HTTP 403 FORBIDDEN."
+          }
+        },
+        {
+          "name": "Internal Notification Dispatch — CERTIFICATE_ISSUED (notification-service:8081)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalApiKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"CERTIFICATE_ISSUED\",\n  \"userId\": 3,\n  \"courseTitle\": \"Spring Boot Mastery\",\n  \"verificationCode\": \"{{verificationCode}}\"\n}"
+            },
+            "url": "{{notifyBaseUrl}}/internal/notifications",
+            "description": "Internal service-to-service endpoint protected by X-Internal-Key. Persists a CERTIFICATE_ISSUED notification in notification-service."
+          }
+        }
+      ]
     }
   ]
 }

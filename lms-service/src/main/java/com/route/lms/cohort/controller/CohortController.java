@@ -1,8 +1,10 @@
 package com.route.lms.cohort.controller;
 
+import com.route.lms.cohort.dto.CohortClosureResponse;
 import com.route.lms.cohort.dto.CohortResponse;
 import com.route.lms.cohort.dto.OpenCohortRequest;
 import com.route.lms.cohort.dto.UpdateCohortStatusRequest;
+import com.route.lms.cohort.service.CohortClosureService;
 import com.route.lms.cohort.service.CohortService;
 import com.route.lms.common.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CohortController {
 
     private final CohortService cohortService;
+    private final CohortClosureService cohortClosureService;
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -47,5 +50,13 @@ public class CohortController {
     ) {
         CohortResponse updated = cohortService.updateStatus(id, request);
         return ResponseEntity.ok(ApiResponse.ok("Cohort status updated", updated));
+    }
+
+    @PostMapping("/{id}/close")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Atomically close an IN_PROGRESS cohort, grade enrollments, and issue certificates (ADMIN only)")
+    public ResponseEntity<ApiResponse<CohortClosureResponse>> closeCohort(@PathVariable Long id) {
+        CohortClosureResponse response = cohortClosureService.closeCohort(id);
+        return ResponseEntity.ok(ApiResponse.ok("Cohort closed successfully", response));
     }
 }

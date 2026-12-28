@@ -16,6 +16,8 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
 
     Optional<Enrollment> findByStudentIdAndCohortId(Long studentId, Long cohortId);
 
+    boolean existsByStudentIdAndCohortId(Long studentId, Long cohortId);
+
     boolean existsByStudentIdAndCohortIdAndStatus(Long studentId, Long cohortId, EnrollmentStatus status);
 
     boolean existsByStudentIdAndCohortCourseIdAndStatus(Long studentId, Long courseId, EnrollmentStatus status);
@@ -37,4 +39,14 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
     @EntityGraph(attributePaths = {"student", "cohort", "cohort.course"})
     @Query("SELECT e FROM Enrollment e WHERE e.id = :id")
     Optional<Enrollment> findByIdWithStudentAndCohortAndCourse(@Param("id") Long id);
+
+    @EntityGraph(attributePaths = {"student"})
+    @Query("SELECT e FROM Enrollment e WHERE e.cohort.id = :cohortId AND e.status = :status")
+    List<Enrollment> findByCohortIdAndStatusWithStudent(
+            @Param("cohortId") Long cohortId,
+            @Param("status") EnrollmentStatus status);
+
+    @EntityGraph(attributePaths = {"student"})
+    @Query("SELECT e FROM Enrollment e WHERE e.cohort.id = :cohortId AND e.finalGrade IS NOT NULL")
+    List<Enrollment> findByCohortIdWithFinalGradeAndStudent(@Param("cohortId") Long cohortId);
 }
