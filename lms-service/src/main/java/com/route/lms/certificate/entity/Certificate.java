@@ -1,21 +1,23 @@
 package com.route.lms.certificate.entity;
 
 import com.route.lms.enrollment.entity.Enrollment;
+import com.route.lms.enrollment.entity.EnrollmentStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 @Entity
 @Table(name = "certificates")
 @Getter
-@Setter
-@NoArgsConstructor
 public class Certificate {
+
+    public static final BigDecimal PASSING_GRADE_THRESHOLD = new BigDecimal("60.00");
+    private static final Pattern VERIFICATION_CODE_PATTERN = Pattern.compile("^[A-Z0-9]{8}$");
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -33,6 +35,20 @@ public class Certificate {
 
     @Column(name = "issued_at", nullable = false, updatable = false)
     private LocalDateTime issuedAt;
+
+    protected Certificate() {
+    }
+
+    private Certificate(Builder builder) {
+        this.enrollment = builder.enrollment;
+        this.verificationCode = builder.verificationCode;
+        this.finalGrade = builder.finalGrade.setScale(2, RoundingMode.HALF_UP);
+        this.issuedAt = builder.issuedAt;
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
 
     @PrePersist
     protected void onCreate() {
@@ -56,5 +72,55 @@ public class Certificate {
     @Override
     public String toString() {
         return "Certificate{id=" + id + ", verificationCode='" + verificationCode + "', finalGrade=" + finalGrade + "}";
+    }
+
+    public static final class Builder {
+
+        private Enrollment enrollment;
+        private String verificationCode;
+        private BigDecimal finalGrade;
+        private LocalDateTime issuedAt;
+
+        private Builder() {
+        }
+
+        public Builder enrollment(Enrollment enrollment) {
+            this.enrollment = enrollment;
+            return this;
+        }
+
+        public Builder verificationCode(String verificationCode) {
+            this.verificationCode = verificationCode;
+            return this;
+        }
+
+        public Builder finalGrade(BigDecimal finalGrade) {
+            this.finalGrade = finalGrade;
+            return this;
+        }
+
+        public Builder issuedAt(LocalDateTime issuedAt) {
+            this.issuedAt = issuedAt;
+            return this;
+        }
+
+        public Certificate build() {
+            if (enrollment == null) {
+                throw new IllegalArgumentException("Certificate enrollment must not be null");
+            }
+            if (enrollment.getStatus() != EnrollmentStatus.PASSED) {
+                throw new IllegalArgumentException("Certificate can only be issued for a PASSED enrollment");
+            }
+            if (verificationCode == null || !VERIFICATION_CODE_PATTERN.matcher(verificationCode).matches()) {
+                throw new IllegalArgumentException("Certificate verificationCode must match ^[A-Z0-9]{8}$");
+            }
+            if (finalGrade == null || finalGrade.compareTo(PASSING_GRADE_THRESHOLD) < 0) {
+                throw new IllegalArgumentException("Certificate finalGrade must be at least 60.00");
+            }
+            if (issuedAt == null) {
+                throw new IllegalArgumentException("Certificate issuedAt must not be null");
+            }
+            return new Certificate(this);
+        }
     }
 }
