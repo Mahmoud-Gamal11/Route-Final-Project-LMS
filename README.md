@@ -10,6 +10,35 @@ Route LMS provides a backend API where admins manage instructors, cohorts, and r
 
 ## 2. Architecture
 
+```text
+                       ┌──────────────────────────┐
+                       │   REST Client / Swagger  │
+                       │    / Postman Collection  │
+                       └───────┬──────────┬───────┘
+                               │          │
+              JWT / Public     │          │ JWT (shared secret)
+                               ▼          ▼
+                ┌──────────────────┐   ┌──────────────────────────┐
+                │   lms-service    │   │   notification-service   │
+                │    (Port 8080)   │──▶│       (Port 8081)        │
+                │  Spring Boot 3.4 │   │  POST /internal/...      │
+                └───┬──────────┬───┘   │  (X-Internal-Key, async) │
+                    │          │       └────────────┬─────────────┘
+        @Cacheable  │          │ JPA / JDBC         │ JPA
+        (courses,   ▼          ▼                    ▼
+         10m TTL) ┌─────┐  ┌──────────────────────────────────────┐
+                  │Redis│  │     Oracle 23ai / 26ai Free (1521)   │
+                  │6379 │  │  ┌──────────────┐  ┌──────────────┐  │
+                  └─────┘  │  │  LMS Schema  │  │NOTIFY Schema │  │
+                           │  │ (11 tables + │  │(notifications│  │
+                           │  │ report view) │  │ scalar userId│  │
+                           │  └──────────────┘  └──────────────┘  │
+                           └──────────────────────────────────────┘
+```
+
+### Entity Relationship Diagram (ERD)
+![Route LMS ERD](docs/erd.png)
+
 The system consists of **two independent Spring Boot microservices**:
 
 | Service | Port | Oracle Schema | Responsibility |
@@ -150,7 +179,7 @@ cd ../notification-service && mvn clean test
 ```
 
 Latest verified test counts (H2 `test` profile):
-- `lms-service`: **290 tests passing** (0 failures, 0 errors, 0 skipped)
+- `lms-service`: **293 tests passing** (0 failures, 0 errors, 0 skipped — including `FullJourneyIntegrationTest`, `CohortClosureAtomicityIntegrationTest`, `CohortReportDaoTest`, and `CourseQueryAndCacheIntegrationTest`)
 - `notification-service`: **9 tests passing** (0 failures, 0 errors, 0 skipped)
 
 ## 10. Important Technical Decisions
@@ -176,7 +205,7 @@ Latest verified test counts (H2 `test` profile):
   select l1_0.id,l1_0.content,l1_0.course_id,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 join courses c1_0 on c1_0.id=l1_0.course_id where c1_0.id=? order by l1_0.order_index
   ```
 - **Why Course Details are Cached & Not Course Lists:** Course details are read frequently by `id` and evicted cleanly with `@CacheEvict(value = "courses", key = "#id")`. Course listings depend on combinations of `q`, `level`, `tag`, `page`, `size`, and `sort`, making cache key explosion and invalidation complex.
-- **Database-per-Service & Failure Isolation:** `lms-service` and `notification-service` own separate Oracle schemas; notification delivery failures never roll back LMS operations.
+- **Database-per-Service & What Happens When `notification-service` Is Down:** `lms-service` and `notification-service` own strictly isolated Oracle schemas (`LMS` and `NOTIFY`) with zero cross-schema foreign keys. Outbound notifications (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) run inside `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` via Java's `HttpClient` on virtual threads with a 5-second timeout and `Semaphore(5)` concurrency cap. If `notification-service` is down, slow, or returns an HTTP error, `NotificationClient` logs a `WARN` with the event metadata and returns normally—enrolling, grading, and closing a cohort still commit and succeed without blocking or rolling back.
 - **AOP Slow-Method Logging:** `SlowServiceMethodAspect` logs a `WARN` with method signature and duration whenever any service method under `com.route.lms..service..*` exceeds `500 ms` (never logging arguments, passwords, or tokens).
 - **SQL Injection Prevention in Reports (`JdbcTemplate` + `?` Placeholders):** When an application builds SQL by concatenating untrusted user input directly into a SQL string (e.g., `"... HAVING MAX(enrolled_count) >= " + minEnrollments`), an attacker can supply SQL syntax (such as `0 OR 1=1`) that alters the intended query structure and causes unauthorized data access or unintended database behavior. The cohort report endpoint avoids this class of injection by using Spring JDBC (`JdbcTemplate`) with a fixed SQL statement and a `?` positional placeholder bound through a JDBC `PreparedStatement`, so the database driver treats the supplied parameter strictly as a data value rather than executable SQL syntax.
 
@@ -185,9 +214,14 @@ Latest verified test counts (H2 `test` profile):
 - **Implemented:** None
 - **Not Implemented (Optional):** API Gateway, Refresh Tokens, Auth Service, AI Assistant (`assistant-service`), Last-Seat Optimistic Locking, Email Notifications, Testcontainers.
 
-## 12. Deployment Status
+## 12. Deployment Status & Live Demo Guide
 
-- **Locally tested:** Yes — H2 test suite passes for both services; both services also boot and pass `ddl-auto=validate` against local Oracle 23.26 (`FREEPDB1`). Live Redis caching is pending a local Redis instance.
-- **Docker-tested:** Not yet tested locally (`docker` CLI not installed on this workstation).
-- **CI-tested:** Configured in `.github/workflows/ci.yml` (Maven tests + Docker image builds on push/PR to `main`).
-- **Cloud-deployed:** Pending (no public Swagger URL yet).
+- **Automated Tests (Local & CI):** Verified — `lms-service` (**293/293**) and `notification-service` (**9/9**) pass; both multi-stage non-root Docker images build in GitHub Actions CI.
+- **Oracle 26ai Free (`localhost:1521/FREEPDB1`):** Verified live — `LMS` (11 tables + `COHORT_REPORT_VIEW`), `NOTIFY` (`NOTIFICATIONS`), and the exact Phase 10 JDBC SQL query all verified against live Oracle 23.26.3.0.0. *(Note: pre-hardening local Oracle DBs should run `ALTER TABLE lms.submissions MODIFY (score NUMBER(12,2), final_score NUMBER(12,2));`.)*
+- **Redis (`redis:7-alpine`):** Container runtime verified (`PING`/`SET`/`TTL 600`/`DEL`); automated `courses` cache hit/eviction verified via `CourseQueryAndCacheIntegrationTest`. Live `lms-service` + Redis key inspection is documented in `docs/PHASE_11_REDIS_VERIFICATION.md`.
+- **Docker Compose:** `docker compose config` validated (exit 0). Full local `docker compose up` was not run because local Oracle occupies port `1521` on this workstation.
+- **Cloud Deployment & Public Swagger URL:** **Not yet deployed** (no cloud VM / hosting credentials available in this environment). To deploy to a 4 GB+ RAM cloud server (Oracle Cloud / AWS EC2):
+  1. Clone the repository and copy `.env.example` to `.env` with strong production credentials and `SPRING_PROFILES_ACTIVE=prod`.
+  2. Run `docker compose up --build -d` and verify `docker compose ps`.
+  3. Open `http://<SERVER_IP>:8080/swagger-ui.html` and `http://<SERVER_IP>:8081/swagger-ui.html`.
+- **Live Demo Flow (Postman):** Import `postman/Route-LMS.postman_collection.json` and `postman/Route-LMS.postman_environment.json`, run **Login** (auto-saves `accessToken`), then walk through Folders 1–11 (Register → Courses → Cohorts → Enrollments → Progress → Assignments → Submissions → Grading → Cohort Closure → Public Certificate Verification → Leaderboard → Admin JDBC Report).

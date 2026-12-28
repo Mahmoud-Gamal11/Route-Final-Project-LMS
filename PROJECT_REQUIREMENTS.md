@@ -76,7 +76,7 @@ The project consists of **exactly two mandatory Spring Boot services**:
 6. **Lesson Progress (Task 6):** Idempotent lesson completion (`200 OK`) and rounded integer `progressPercentage` in `GET /api/v1/enrollments/me`.
 7. **Assignments, Submissions & Grading (Task 7):** Instructor create assignment, student submit (unique per assignment, Strategy+Factory late policies), instructor grade (`finalScore`), view submission (`404` to unauthorized), `GradeCalculator` (TDD, `BigDecimal` scale 2 `HALF_UP`, Streams).
 8. **Closing Cohort, Certificates & Leaderboard (Task 8):** Transactional cohort close (`>= 60` `PASSED` + Certificate Builder + `CertificateIssued`; `< 60` `FAILED`), public `GET /api/v1/certificates/verify/{code}`, Java `Comparator` top-10 leaderboard.
-9. **Reports (Task 9):** `GET /api/v1/admin/reports/cohorts?minEnrollments=5` mapped via `@Immutable` entity on `cohort_report_view` with named `@Query` parameter.
+9. **Reports (Task 9):** `GET /api/v1/admin/reports/cohorts?minEnrollments=5` implemented via Spring JDBC (`JdbcTemplate` + `RowMapper` + `GROUP BY`/`HAVING` + `?` placeholder + `NULLS LAST`) querying `cohort_report_view` (per explicitly approved Task 9 Spring JDBC decision).
 10. **Notification Service (Task 10):** `POST /internal/notifications` (`X-Internal-Key`, sealed interface + 3 records + pattern-matching switch), user read endpoints, LMS async `HttpClient` (5s timeout, virtual threads, max 5 concurrent, `@TransactionalEventListener(AFTER_COMMIT)`).
 11. **Security, Validation & Cross-Cutting (Task 11):** Stateless JWT, `@PreAuthorize`, service ownership checks, CORS from config, CSRF disabled, `@Valid` + `@EgyptianMobile`, single `@RestControllerAdvice` (`ErrorResponse`), AOP aspect logging service methods `> 500 ms`.
 12. **Testing (Task 12):** Enrollment rules unit tests, `GradeCalculator` TDD tests, `@WebMvcTest` controller tests, `@SpringBootTest` full journey test.
@@ -116,7 +116,9 @@ The project consists of **exactly two mandatory Spring Boot services**:
 | **Phase 5** | Course Catalog, Lessons, Tags, N+1 fix, Redis Cache | **Completed** | Unit, integration & WebMvc verified; live Redis pending local Redis |
 | **Phase 6** | Cohorts & Enrollment, Observer (`EnrollmentConfirmed`) | **Completed** | Unit & WebMvc verified |
 | **Phase 7** | Lesson Progress & `progressPercentage` | **Completed** | Unit, WebMvc & concurrent integration verified |
-| **Phase 8** | Assignments, Submissions, Strategy/Factory, Grading, `GradeCalculator` | **Not Started** | Entities, repos, and SQL tables exist as scaffolding only |
-| **Phase 9** | Close Cohort, Certificates, Leaderboard, Cohort Report | **Not Started** | `Certificate` entity/repo/table and `cohort_report_view` exist as scaffolding only |
+| **Phase 8** | Assignments, Submissions, Strategy/Factory, Grading, `GradeCalculator` (TDD), Notification HTTP Integration | **Completed** | PRs #1–#7 merged; `GradeCalculator` TDD, Strategy/Factory, grading + `SubmissionGraded` AFTER_COMMIT |
+| **Phase 9** | Close Cohort, Certificate Builder, Public Verification, Java-Sorted Leaderboard | **Completed** | PR #8 merged; atomic rollback verified; `CertificateIssued` AFTER_COMMIT |
+| **Phase 10** | Cohort Reports (`GET /api/v1/admin/reports/cohorts?minEnrollments=5`) via Spring JDBC (`JdbcTemplate` + `RowMapper`) | **Completed** | PR #9 merged; real H2 view + live Oracle 26ai SQL verified |
+| **Phase 11** | Final Integration (`EnrollmentConfirmed` notification dispatch, Full-Journey `@SpringBootTest`, ERD, Runtime & Delivery Audit) | **Completed** | `feature/phase-11-final-integration`; **293** LMS + **9** Notification tests passing |
 | **Phase 10** | Notification ingestion (`POST /internal/notifications`), LMS async sender, AOP `> 500ms` | **Partially Completed** | `NotificationController` (read/mark-read) & `InternalKeyFilter` exist; internal endpoint, async sender & AOP pending |
 | **Phase 11** | Full-journey `@SpringBootTest`, ERD diagram, cloud deployment | **Not Started** | Pending completion of Phases 8–10 |

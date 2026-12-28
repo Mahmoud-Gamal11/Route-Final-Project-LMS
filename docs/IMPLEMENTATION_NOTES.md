@@ -188,3 +188,13 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **Validation & Exception Hardening:** `minEnrollments` is required and constrained with `@Min(1)`. `GlobalExceptionHandler` was hardened with targeted `400 VALIDATION_ERROR` handlers for `MissingServletRequestParameterException`, `MethodArgumentTypeMismatchException`, `jakarta.validation.ConstraintViolationException`, and `HandlerMethodValidationException`.
 - **H2 View Testing & Limitations:** `CohortReportDaoTest` and `CohortReportIntegrationTest` initialize `cohort_report_view` in H2 Oracle compatibility mode via `lms-service/src/test/resources/sql/cohort-report-view-h2.sql` and execute the real JDBC SQL query end-to-end. Live Oracle 26ai Free execution remains `NOT VERIFIED` in automated CI.
 - **Verification:** `lms-service`: **290/290** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).
+
+---
+
+## Phase 11 — Final Integration, Runtime Verification & Delivery Readiness (Completed)
+
+- **Mandatory Gap Fix (`EnrollmentConfirmed` Notification Dispatch):** Added `NotificationClient.sendEnrollmentConfirmedAsync(EnrollmentConfirmed)` and wired `EnrollmentConfirmedListener` (`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, no `fallbackExecution`, failure-isolated) so all 3 mandatory notification events (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) dispatch asynchronously after commit.
+- **Full-Journey Integration Test:** Added `FullJourneyIntegrationTest` (`@SpringBootTest`, `@AutoConfigureMockMvc`, H2 `cohort_report_view`) verifying the complete end-to-end business workflow from `POST /api/v1/auth/register` through `GET /api/v1/admin/reports/cohorts?minEnrollments=1`, plus explicit proof that enrollment commits even when `NotificationClient` fails.
+- **Runtime Verification:** Verified live Oracle 26ai Free (`23.26.3.0.0`, 11 LMS tables + `COHORT_REPORT_VIEW` + `NOTIFY.NOTIFICATIONS` + live Phase 10 JDBC SQL), live Redis 7 container (`PING`/`SET`/`TTL 600`/`DEL`), and `docker compose config` (exit 0).
+- **Submission Artifacts:** Generated `docs/erd.png`, reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md` with all 20 delivery items, and added `docs/PHASE_11_REQUIREMENTS_AUDIT.md`, `docs/PHASE_11_DATABASE_RUNTIME_REPORT.md`, `docs/PHASE_11_REDIS_VERIFICATION.md`, and `docs/PHASE_11_DOCKER_DEPLOYMENT_REPORT.md`.
+- **Verification:** `lms-service`: **293/293** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).
