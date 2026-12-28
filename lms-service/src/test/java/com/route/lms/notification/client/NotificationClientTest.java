@@ -1,6 +1,7 @@
 package com.route.lms.notification.client;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.route.lms.certificate.event.CertificateIssued;
 import com.route.lms.submission.event.SubmissionGraded;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -144,5 +145,23 @@ class NotificationClientTest {
         releaseGate.countDown();
         CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).get(5, TimeUnit.SECONDS);
         assertThat(maxObserved.get()).isEqualTo(5);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sendCertificateIssuedAsyncSendsExpectedHeaderUrlAndTimeout() throws Exception {
+        HttpResponse<String> okResponse = mock(HttpResponse.class);
+        when(okResponse.statusCode()).thenReturn(201);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(okResponse);
+
+        CertificateIssued event = new CertificateIssued(77L, 10L, 20L, "Spring Boot Mastery", "AB12CD34");
+        client.sendCertificateIssuedAsync(event).get(5, TimeUnit.SECONDS);
+
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(captor.capture(), any(HttpResponse.BodyHandler.class));
+        HttpRequest sent = captor.getValue();
+        assertThat(sent.uri().toString()).isEqualTo("http://localhost:8081/internal/notifications");
+        assertThat(sent.headers().firstValue("X-Internal-Key")).contains("secret-internal-key");
+        assertThat(sent.timeout()).contains(Duration.ofSeconds(5));
     }
 }
