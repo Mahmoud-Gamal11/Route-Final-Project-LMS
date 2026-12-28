@@ -24,7 +24,7 @@ import java.util.List;
 @Validated
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@Tag(name = "Reports (Admin)", description = "Admin cohort reporting via Spring JDBC")
+@Tag(name = "Reports (Admin)", description = "Admin cohort reporting via read-only JPA view")
 public class ReportController {
 
     private final ReportService reportService;

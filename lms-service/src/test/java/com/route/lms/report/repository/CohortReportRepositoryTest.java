@@ -113,7 +113,8 @@ class CohortReportRepositoryTest {
         Query query = method.getAnnotation(Query.class);
         assertThat(query).isNotNull();
         assertThat(query.value()).contains(":minEnrollments");
-        assertThat(query.value()).containsIgnoringCase("NULLS LAST");
+        assertThat(query.value()).containsIgnoringCase("r.averageFinalGrade IS NULL");
+        assertThat(query.value()).containsIgnoringCase("r.averageFinalGrade DESC");
         Param param = method.getParameters()[0].getAnnotation(Param.class);
         assertThat(param).isNotNull();
         assertThat(param.value()).isEqualTo("minEnrollments");
