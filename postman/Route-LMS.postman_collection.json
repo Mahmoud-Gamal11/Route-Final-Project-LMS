@@ -612,7 +612,7 @@
       ]
     },
     {
-      "name": "11. Reports (Admin — Spring JDBC)",
+      "name": "11. Reports (Admin — @Immutable JPA View)",
       "item": [
         {
           "name": "Get Cohort Report — ADMIN (200)",
@@ -620,7 +620,7 @@
             "method": "GET",
             "header": [],
             "url": "{{lmsBaseUrl}}/api/v1/admin/reports/cohorts?minEnrollments=5",
-            "description": "ADMIN only. Queries cohort_report_view via Spring JDBC (JdbcTemplate + RowMapper + GROUP BY / HAVING + ? placeholder), returning cohorts with at least minEnrollments non-withdrawn enrollments sorted by averageFinalGrade DESC NULLS LAST."
+            "description": "ADMIN only. Queries cohort_report_view via @Immutable CohortReportView + Spring Data JPA CohortReportRepository (@Query with named parameter :minEnrollments), returning CohortReportResponse DTOs sorted by averageFinalGrade DESC (NULLs last)."
           }
         },
         {

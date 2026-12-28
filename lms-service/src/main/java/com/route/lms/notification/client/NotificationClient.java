@@ -2,6 +2,7 @@ package com.route.lms.notification.client;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.route.lms.certificate.event.CertificateIssued;
+import com.route.lms.enrollment.event.EnrollmentConfirmed;
 import com.route.lms.submission.event.SubmissionGraded;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -98,6 +99,16 @@ public class NotificationClient {
         wirePayload.put("verificationCode", event.verificationCode());
 
         return CompletableFuture.runAsync(() -> dispatchSafely("CERTIFICATE_ISSUED", event.certificateId(), wirePayload), executor);
+    }
+
+    public CompletableFuture<Void> sendEnrollmentConfirmedAsync(EnrollmentConfirmed event) {
+        Map<String, Object> wirePayload = new LinkedHashMap<>();
+        wirePayload.put("type", "ENROLLMENT_CONFIRMED");
+        wirePayload.put("userId", event.studentId());
+        wirePayload.put("courseTitle", event.courseTitle());
+        wirePayload.put("cohortName", event.cohortName());
+
+        return CompletableFuture.runAsync(() -> dispatchSafely("ENROLLMENT_CONFIRMED", event.enrollmentId(), wirePayload), executor);
     }
 
     private void dispatchSafely(String eventType, Long referenceId, Map<String, Object> payload) {

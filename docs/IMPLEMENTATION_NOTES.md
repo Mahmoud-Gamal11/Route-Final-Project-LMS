@@ -188,3 +188,22 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **Validation & Exception Hardening:** `minEnrollments` is required and constrained with `@Min(1)`. `GlobalExceptionHandler` was hardened with targeted `400 VALIDATION_ERROR` handlers for `MissingServletRequestParameterException`, `MethodArgumentTypeMismatchException`, `jakarta.validation.ConstraintViolationException`, and `HandlerMethodValidationException`.
 - **H2 View Testing & Limitations:** `CohortReportDaoTest` and `CohortReportIntegrationTest` initialize `cohort_report_view` in H2 Oracle compatibility mode via `lms-service/src/test/resources/sql/cohort-report-view-h2.sql` and execute the real JDBC SQL query end-to-end. Live Oracle 26ai Free execution remains `NOT VERIFIED` in automated CI.
 - **Verification:** `lms-service`: **290/290** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).
+
+---
+
+## Phase 11 — Final Integration, Runtime Verification & Delivery Readiness (Completed)
+
+- **Mandatory Gap Fix (`EnrollmentConfirmed` Notification Dispatch):** Added `NotificationClient.sendEnrollmentConfirmedAsync(EnrollmentConfirmed)` and wired `EnrollmentConfirmedListener` (`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, no `fallbackExecution`, failure-isolated) so all 3 mandatory notification events (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) dispatch asynchronously after commit.
+- **Full-Journey Integration Test:** Added `FullJourneyIntegrationTest` (`@SpringBootTest`, `@AutoConfigureMockMvc`, H2 `cohort_report_view`) verifying the complete end-to-end business workflow from `POST /api/v1/auth/register` through `GET /api/v1/admin/reports/cohorts?minEnrollments=1`, plus explicit proof that enrollment commits even when `NotificationClient` fails.
+- **Runtime Verification:** Verified live Oracle 26ai Free (`23.26.3.0.0`, 11 LMS tables + `COHORT_REPORT_VIEW` + `NOTIFY.NOTIFICATIONS` + live Phase 10 JDBC SQL), live Redis 7 container (`PING`/`SET`/`TTL 600`/`DEL`), and `docker compose config` (exit 0).
+- **Submission Artifacts:** Generated `docs/erd.png`, reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md` with all 20 delivery items, and added `docs/PHASE_11_REQUIREMENTS_AUDIT.md`, `docs/PHASE_11_DATABASE_RUNTIME_REPORT.md`, `docs/PHASE_11_REDIS_VERIFICATION.md`, and `docs/PHASE_11_DOCKER_DEPLOYMENT_REPORT.md`.
+- **Verification:** `lms-service`: **293/293** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).
+
+---
+
+## Phase 11 Corrective Pass — Official PDF Reporting Reconciliation & Full Live Runtime Verification (Completed)
+
+- **Task 9 Correction (JDBC → `@Immutable` JPA per Nov 27, 2026 Official PDF p. 11):** Replaced the earlier Phase 10 `CohortReportDao` (`JdbcTemplate`) with read-only `@Immutable` `CohortReportView` (`@Table(name = "cohort_report_view")`, `@Id` on `cohortId`, `insertable=false, updatable=false`) and read-only Spring Data JPA `CohortReportRepository extends Repository<CohortReportView, Long>` with one `@Query` using `:minEnrollments` and portable `CASE WHEN r.averageFinalGrade IS NULL THEN 1 ELSE 0 END ASC, r.averageFinalGrade DESC, r.cohortId ASC`. Removed obsolete `CohortReportDao` and `CohortReportDaoTest`.
+- **Oracle `ORA-22848` CLOB Fix (Discovered via Live Oracle 26ai Verification):** Removed SQL `DISTINCT` from `CourseRepository.findByIdWithInstructorAndTags` (Hibernate 6 deduplicates `JOIN FETCH` automatically) and replaced `query.distinct(true)` in `CourseService.buildPublishedSpecification` with an `EXISTS` subquery so Oracle never compares `courses.description` (`CLOB`).
+- **Live Runtime Verification (Oracle 26ai + Redis 7 + LMS:8080 + Notification:8081):** Migrated local `LMS.SUBMISSIONS` `SCORE`/`FINAL_SCORE` to `NUMBER(12,2)`; verified both services boot with `ddl-auto=validate`; verified live Redis `courses::1` creation (`TTL=600`), cache hit, and eviction on `PUT /api/v1/courses/1`; verified live JPA report query against `LMS.COHORT_REPORT_VIEW`; verified live HTTP `POST /internal/notifications` (`401` without `X-Internal-Key`, `ENROLLMENT_CONFIRMED` persisted on student enrollment).
+- **Verification:** `lms-service`: **292/292** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).

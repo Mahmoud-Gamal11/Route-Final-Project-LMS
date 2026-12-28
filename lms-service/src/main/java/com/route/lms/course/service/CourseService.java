@@ -229,9 +229,15 @@ public class CourseService {
                 predicates.add(cb.equal(root.get("level"), level));
             }
             if (tag != null && !tag.isBlank()) {
-                query.distinct(true);
-                Join<Course, Tag> tagJoin = root.join("tags", JoinType.INNER);
-                predicates.add(cb.equal(cb.lower(tagJoin.get("name")), tag.trim().toLowerCase(Locale.ROOT)));
+                var sub = query.subquery(Long.class);
+                var subCourse = sub.from(Course.class);
+                Join<Course, Tag> tagJoin = subCourse.join("tags", JoinType.INNER);
+                sub.select(cb.literal(1L))
+                        .where(
+                                cb.equal(subCourse.get("id"), root.get("id")),
+                                cb.equal(cb.lower(tagJoin.get("name")), tag.trim().toLowerCase(Locale.ROOT))
+                        );
+                predicates.add(cb.exists(sub));
             }
 
             return cb.and(predicates.toArray(Predicate[]::new));
