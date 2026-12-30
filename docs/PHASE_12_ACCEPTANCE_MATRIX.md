@@ -2,13 +2,81 @@
 
 **Authoritative Source:** *Route LMS — Spring Boot Final Project* (November 27, 2026, pp. 14–16)
 
-| Bonus | Points | Objective Pass Criteria | Required Automated Test Proof | CI / Runtime Gate |
-|---|---:|---|---|---|
-| **1. API Gateway** | **+5** | Single entry point routes `/api/v1/notifications/**` → `notification-service`, `/api/v1/auth/**` → `auth-service`, all other `/api/**` → `lms-service`; `/internal/**` is unreachable externally | Gateway `@SpringBootTest` route tests (WireMock/WebTestClient) verifying all 3 route rules + `/internal/**` blocked (`404`) + Authorization header forwarded | `api-gateway` Maven test + multi-stage non-root Docker build in CI |
-| **2. Refresh Tokens** | **+5** | `RefreshToken` entity (`token` unique, `user` M:1, `expiresAt` 7d, `revoked` false); login returns 15m access + 7d refresh; `POST /api/v1/auth/refresh` returns new access token; `POST /api/v1/auth/logout` revokes token; expired/revoked/unknown returns `401` | Unit + MockMvc + integration tests covering 15m access TTL, 7d refresh TTL, refresh rotation, logout revocation, replay/expired/unknown → `401` | `auth-service` Maven test + Oracle Testcontainer `ddl-auto=validate` |
-| **3. Auth Service** | **+10** | Separate `auth-service` (:8083, `AUTH` schema); sole owner of passwords, JWT (`userId`, `fullName`, `role`), refresh tokens, register/login/profile/create-instructor; `lms.users` has NO passwords; synced via `POST /internal/users` (`X-Internal-Key`); README explains sync failure handling | `auth-service` tests + LMS `InternalUserSyncControllerTest` + outbox failure/retry integration test + proof that LMS & Notification validate JWT locally without calling `auth-service` | `auth-service` Maven test + Docker build + Oracle `AUTH` schema validation |
-| **4. AI Assistant** | **+10** | Separate `assistant-service` (:8082, Spring AI `ChatClient`, provider/model configurable); `POST /api/v1/lessons/{id}/ask` (enrolled student, lesson-only answers, 10/student/hr limit, `503 ASSISTANT_UNAVAILABLE`); `POST /api/v1/assignments/{id}/ai-feedback` (instructor only, max 5 parallel, saves `aiFeedbackDraft`, never assigns grade) | `assistant-service` unit/MockMvc tests (mocked `ChatClient`); LMS tests for enrollment auth, 11th request → `429`, unavailable → `503 ASSISTANT_UNAVAILABLE`, `Semaphore(5)` max concurrency, and `aiFeedbackDraft` saved without changing `score`/`status` | `assistant-service` Maven test + Docker build in CI (no live paid API key needed in CI) |
-| **5. Last-Seat Protection** | **+5** | `@Version` optimistic locking on `Cohort` + max 1 automatic retry; existing 4 enrollment rules preserved in order | Concurrency integration test launching **10 parallel enrollment threads** on a cohort with **1 free seat** → **exactly 1 succeeds (`201`), 9 rejected (`409 COHORT_FULL`), DB active enrollment count == 1** | Passes on real Oracle Testcontainer in CI |
-| **6. Email Notifications** | **+5** | `notification-service` sends every notification as an email via Spring Mail; MailHog added to `docker-compose.yml`; SMTP failures isolated | Integration test with mock SMTP / GreenMail or MailHog verifying email sent for `ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`, and notification still persists when SMTP fails | `notification-service` Maven test + `docker compose config` valid |
-| **7. Testcontainers** | **+5** | `@SpringBootTest` executes against real Oracle Free & Redis containers started by Testcontainers, including inside GitHub Actions | `OracleRedisTestcontainersIT` running `ddl-auto=validate`, `cohort_report_view` JPA query, Redis `courses` cache hit/evict, and full journey against real Oracle + Redis containers | Passes in GitHub Actions (`ubuntu-latest` with Docker) |
-| **Total Bonus** | **+45** | All 7 bonuses verified with zero regression to Mandatory Tasks 1–13 (292 LMS + 9 Notification baseline tests preserved/migrated cleanly) | Full Maven regression across all 5 services | All CI jobs green on exact final SHA |
+Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is marked complete until all positive, negative, failure/concurrency, and CI gates pass.
+
+---
+
+### Bonus 7 — Testcontainers (+5 Points) — Phase 12.1
+- **Requirement (PDF pp. 15–16):** Run `@SpringBootTest` against real Oracle and Redis containers started by Testcontainers, including inside GitHub Actions.
+- **Dependencies:** Existing `lms-service` & `notification-service` + `database/init/01..04*.sql`.
+- **DB / API / Security Impact:** Zero production API/schema changes; test profile runs `ddl-auto=validate` against real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`) and real `redis:7-alpine`.
+- **Positive Tests:** (1) `ddl-auto=validate` succeeds on real Oracle `LMS` & `NOTIFY`; (2) `CohortReportRepository.findByMinEnrollments` executes against real Oracle `COHORT_REPORT_VIEW` (`@Immutable`, `:minEnrollments`, NULL-last); (3) `CourseRepository`/`CourseService` CLOB queries execute without `ORA-22848`; (4) Redis cache miss → `courses::{id}` created with TTL > 0 → cache hit executes 0 SQL → update/lesson evicts key; (5) transaction rollback reverts Oracle rows cleanly.
+- **Negative / Failure Tests:** (1) Constraint violation (`CHECK`/`UNIQUE`) rejected by real Oracle; (2) Redis container stopped → application handles unavailability predictably and recovers when Redis restarts; (3) TTL expiration causes cache miss after configured test TTL elapses.
+- **CI Verification:** GitHub Actions runs real Oracle + Redis Testcontainers on `lms-service` and `notification-service` jobs and exits 0.
+- **Definition of Done:** All Oracle + Redis Testcontainers ITs pass locally and in GitHub Actions; report explicitly documents 23ai CI vs local 26ai differences.
+
+---
+
+### Bonus 5 — Last-Seat Protection (+5 Points) — Phase 12.2
+- **Requirement (PDF p. 15):** Prevent concurrent overbooking on the last seat using `@Version` optimistic locking on `Cohort` + 1 automatic retry; prove with 10 simultaneous enrollments on 1 free seat → exactly 1 succeeds.
+- **Dependencies:** Phase 12.1 (real Oracle Testcontainer).
+- **DB / API / Security Impact:** `ALTER TABLE lms.cohorts ADD (version NUMBER(19) DEFAULT 0 NOT NULL)`; existing `POST /api/v1/cohorts/{id}/enrollments` contract & 4-rule order unchanged.
+- **Positive Tests:** Normal enrollment succeeds (`201`) and increments `cohorts.version`; 1 retry succeeds when another non-full seat remains after a version conflict.
+- **Negative / Concurrency Tests:** 10 concurrent threads (`CountDownLatch` barrier) enroll simultaneously into a cohort with `capacity=1` (0 active) on real Oracle → **exactly 1 returns `201 Created`, exactly 9 return `409 COHORT_FULL`, DB `COUNT(*)` of `ACTIVE` enrollments == 1, zero overbooking**. Retry count never exceeds 1.
+- **CI Verification:** 10-thread concurrency IT passes reliably in GitHub Actions against real Oracle Testcontainer.
+- **Definition of Done:** Zero overbooking proven on real Oracle; existing 4 enrollment rule tests pass without regression.
+
+---
+
+### Bonus 6 — Email Notifications (+5 Points) — Phase 12.3
+- **Requirement (PDF p. 15):** `notification-service` sends every notification as an email via Spring Mail; add MailHog to `docker-compose.yml`.
+- **Dependencies:** Existing `notification-service` + `lms-service` `NotificationClient`.
+- **DB / API / Security Impact:** Add `recipientEmail` to `InternalNotificationEvent` wire payloads (no cross-schema DB queries); track email delivery status & idempotency in `NOTIFY` schema; MailHog (`1025`/`8025`) in `docker-compose.yml`; no SMTP secrets in Git.
+- **Positive Tests:** `ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, and `CERTIFICATE_ISSUED` each persist an in-app notification AND send 1 matching email asynchronously to MailHog/mock SMTP (`email_status=SENT`).
+- **Negative / Failure Tests:** (1) Missing `recipientEmail` → in-app notification persists, email skipped (`SKIPPED_INVALID_EMAIL`); (2) invalid email format → in-app persists, email skipped; (3) SMTP unavailable → retries bounded (max 3), marks `FAILED`, in-app notification persists & LMS call unaffected; (4) SMTP timeout → isolated, does not block HTTP response; (5) transient SMTP failure followed by success on retry → delivers once; (6) duplicate event / retry after `SENT` → zero duplicate emails sent.
+- **CI Verification:** `notification-service` Maven tests + `docker compose config` pass in CI.
+- **Definition of Done:** All 8 email/failure scenarios pass; MailHog documented in README.
+
+---
+
+### Bonus 4 — AI Assistant with Spring AI (+10 Points) — Phase 12.4
+- **Requirement (PDF p. 15):** New `assistant-service` (:8082) using Spring AI `ChatClient` (OpenAI/Gemini/Ollama via config); LMS `POST /api/v1/lessons/{id}/ask` (enrolled student, lesson-only grounding, 10/student/hr, `503 ASSISTANT_UNAVAILABLE`); `POST /api/v1/assignments/{id}/ai-feedback` (instructor only, max 5 parallel, saves `aiFeedbackDraft`, instructor grades manually).
+- **Dependencies:** Phase 12.1 (Redis Testcontainer for atomic Lua rate limiter).
+- **DB / API / Security Impact:** `ALTER TABLE lms.submissions ADD (ai_feedback_draft CLOB)`; internal `assistant-service` endpoints protected by `X-Internal-Key`; student ID read exclusively from JWT; no AI API keys in Git.
+- **Positive Tests:** Enrolled student receives lesson-grounded answer; out-of-scope question returns explicit "not covered by lesson" response; instructor generates `aiFeedbackDraft` for all ungraded submissions while `score`/`finalScore`/`status` stay untouched (`SUBMITTED`).
+- **Negative / Concurrency Tests:** (1) Unenrolled student → `403`; (2) non-owning instructor / student on `ai-feedback` → `403`; (3) requests 1–10 succeed, request 11 within 1 hour (even across different lessons/params) → `429`; (4) 15 concurrent `ask` requests by same student → **exact 10 allowed, 5 return `429`** (atomic Lua script); (5) `assistant-service` down/timeout → `503 ASSISTANT_UNAVAILABLE`; (6) 10 parallel `ai-feedback` submissions → max observed simultaneous AI calls `<= 5` (`Semaphore(5)`) and permits released even after exceptions/timeouts.
+- **CI Verification:** `build-assistant-service` (mocked `ChatClient` + non-root Docker build) and updated `build-lms-service` pass in CI.
+- **Definition of Done:** Grounding, atomic rate limit, `503` handling, `Semaphore(5)`, and draft-only persistence all verified.
+
+---
+
+### Bonus 3 — Separate Auth Service (+10 Points) — Phase 12.5
+- **Requirement (PDF pp. 14–15):** New `auth-service` (:8083, `AUTH` schema); sole owner of passwords & JWT (`userId`, `fullName`, `role`); register/login/profile/create-instructor moved to `auth-service`; passwordless `lms.users` synced via `POST /internal/users` (`X-Internal-Key`); README explains sync failure handling.
+- **Dependencies:** Phase 12.1 (Oracle Testcontainer).
+- **DB / API / Security Impact:** New `AUTH` Oracle schema (`auth_users`, `user_sync_outbox`); two-step safe removal of `lms.users.password` (nullable first, drop only after cutover verification); stateless local JWT validation in LMS & Notification (`userId`, `fullName`, `role`, `iss`, `aud`, `exp`, `nbf`).
+- **Positive Tests:** Register/login/profile/create-instructor succeed on `auth-service`; `POST /internal/users` creates/upserts matching `id` in `lms.users` without password; LMS & Notification accept `auth-service` JWT locally with zero calls to `auth-service`.
+- **Negative / Failure / Rollback Tests:** (1) `POST /internal/users` missing/wrong `X-Internal-Key` → `401`; (2) duplicate `POST /internal/users` call → idempotent `200`, no duplicate row; (3) LMS down during registration → `auth-service` commits `AUTH_USERS` + `USER_SYNC_OUTBOX(PENDING)`, retry worker reconciles when LMS returns; (4) pre-cutover migration validation rejects duplicate emails; (5) rollback test confirms pre-drop `LMS.USERS` remains intact if cutover aborts.
+- **CI Verification:** `build-auth-service` (Maven + Oracle Testcontainer + non-root Docker build) + LMS/Notification regression pass.
+- **Definition of Done:** Zero passwords in `lms.users`, outbox reconciliation tested & documented in README.
+
+---
+
+### Bonus 2 — Refresh Tokens (+5 Points) — Phase 12.6
+- **Requirement (PDF p. 14):** `RefreshToken` entity (`token` unique, `user` M:1, `expiresAt` 7d, `revoked` false); login returns 15m access + 7d refresh; `POST /api/v1/auth/refresh` returns new access token (401 on expired/revoked/unknown); `POST /api/v1/auth/logout` revokes token.
+- **Dependencies:** Phase 12.5 (`auth-service`).
+- **DB / API / Security Impact:** `AUTH.REFRESH_TOKENS` table (`token_hash VARCHAR2(64) UNIQUE`, `user_id FK`, `expires_at`, `revoked NUMBER(1) DEFAULT 0`); access token TTL = 15 min; refresh token TTL = 7 days.
+- **Positive Tests:** Login returns 15m access + 7d refresh; `/auth/refresh` returns new valid access token & rotates refresh token; `/auth/logout` marks token `revoked=true`.
+- **Negative / Concurrency Tests:** Expired token → `401`; revoked token → `401`; unknown token → `401`; replay of already-rotated token → `401` and revokes user's active tokens; concurrent refresh on same token allows only 1 valid rotation.
+- **CI Verification:** `build-auth-service` passes in CI with Oracle Testcontainer `ddl-auto=validate`.
+- **Definition of Done:** 15m/7d lifetimes, rotation, revocation, and `401` error cases all verified.
+
+---
+
+### Bonus 1 — API Gateway (+5 Points) — Phase 12.7
+- **Requirement (PDF p. 14):** Spring Cloud Gateway as single external entry point routing `/api/v1/notifications/**` → `notification-service`, `/api/v1/auth/**` → `auth-service`, other `/api/**` → `lms-service`; `/internal/**` unreachable from outside Docker network.
+- **Dependencies:** Phases 12.3–12.6 (all backend services exist).
+- **DB / API / Security Impact:** Zero DB schema; single external port (`8080`) in prod Compose; internal services have no external host port bindings; `Authorization` header and CORS preserved.
+- **Positive Tests:** Gateway routes `/api/v1/auth/**` → `auth-service`, `/api/v1/notifications/**` → `notification-service`, `/api/v1/courses/**` & `/api/v1/admin/**` → `lms-service`, preserving JWT headers and status codes.
+- **Negative / Security Tests:** External calls to `/internal/notifications`, `/internal/users`, `/internal/ai/**` through Gateway return `404` (never routed); internal service-to-service HTTP over `route-lms-net` continues succeeding.
+- **CI Verification:** `build-api-gateway` (Maven + route/security tests + non-root Docker build) + full 5-service CI matrix green.
+- **Definition of Done:** All external traffic flows through Gateway; `/internal/**` proven unreachable externally; Postman updated to Gateway base URL.

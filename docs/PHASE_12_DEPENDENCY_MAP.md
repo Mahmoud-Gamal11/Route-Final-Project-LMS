@@ -1,11 +1,11 @@
-# Route LMS — Phase 12 Dependency Map & Version Compatibility
+# Route LMS — Phase 12 Dependency Map, Incremental CI & Compatibility Policy
 
 **Date:** 2026-12-30  
-**Current Platform Baseline:** Java 21 (Temurin 21), Spring Boot `3.4.5`, Maven `3.9.x`, Oracle JDBC `ojdbc11` (`23.5.0.24.07`), `jjwt 0.12.6`, `springdoc 2.8.5`
+**Current Platform Baseline:** Java 21 (Temurin 21), Spring Boot `3.4.5`, Maven `3.9.x`, `ojdbc11` (`23.5.0.24.07`), `jjwt 0.12.6`, `springdoc 2.8.5`
 
 ---
 
-## 1. Inter-Bonus Dependency Graph
+## 1. Inter-Bonus Dependency Graph & Execution Order
 
 ```mermaid
 flowchart TD
@@ -22,28 +22,41 @@ flowchart TD
     B1 --> B8
 ```
 
-### Technical Justification for Execution Order
-1. **12.1 Testcontainers first:** Unlocks real Oracle 23ai + Redis 7 integration tests in CI *before* adding complex concurrency (12.2) and multi-schema auth migration (12.5).
-2. **12.2 Last-Seat Protection second:** Self-contained inside `lms-service`; immediately proven with real concurrent Oracle transactions via 12.1 Testcontainers (H2 locking semantics differ from Oracle).
-3. **12.3 Email Notifications third:** Self-contained inside `notification-service` (+ `recipientEmail` field on LMS wire events); low risk, no new microservice.
-4. **12.4 AI Assistant fourth:** Adds `assistant-service` (:8082) cleanly without touching authentication; establishes Redis rate-limiting (10/hr) and `Semaphore(5)` parallel AI calls.
-5. **12.5 Auth Service fifth (before Refresh Tokens & Gateway):** Moving auth out of `lms-service` *before* building Refresh Tokens avoids building Refresh Tokens twice (once in LMS, then migrating them to Auth Service).
-6. **12.6 Refresh Tokens sixth:** Built directly in its final permanent home (`auth-service`, `AUTH` schema).
-7. **12.7 API Gateway seventh:** Built last so every route (`/api/v1/auth/**`, `/api/v1/notifications/**`, `/api/**`) and every service container (`auth-service`, `lms-service`, `notification-service`, `assistant-service`) already exists with final contracts.
-8. **12.8 Final Integration & Acceptance:** End-to-end validation of all 5 services + Oracle + Redis + MailHog through the single Gateway entry point.
+### Decision Timing (Preventing Unnecessary Blocking of Phase 12.1)
+Phase 12.1 (Testcontainers) is **NOT blocked** by decisions that only apply to later phases:
+- **Finalized in 12.1:** Oracle 23ai Free & Redis 7 Testcontainers lifecycle and Maven/CI integration.
+- **Finalized in 12.4:** AI provider default (Ollama vs Gemini vs OpenAI) & exact Spring AI BOM version verification.
+- **Finalized in 12.5:** JWT signing algorithm (`HS256` vs `RS256` key distribution) & Auth migration cutover verification.
+- **Finalized in 12.6:** Refresh token hashing/rotation & reuse-detection policy.
+- **Finalized in 12.7:** API Gateway host port mapping & CORS centralization.
 
 ---
 
-## 2. Spring Boot 3.4.5 Dependency & BOM Compatibility Matrix
+## 2. Incremental CI Strategy (GitHub Actions)
 
-> **Audit Rule:** No `pom.xml` files were modified in Phase 12.0. The versions below are verified for compatibility with **Spring Boot `3.4.5` + Java 21**.
+CI MUST expand **incrementally** as each service is introduced — never add CI jobs for services that do not yet exist in the repository. Every phase must leave the repository buildable and all CI jobs green.
 
-| Bonus | Module | Artifact / BOM | Compatible Version (Boot 3.4.5) | Notes & Reference |
+| Phase | Services Tested in CI | CI Jobs Added / Updated |
+|---|---|---|
+| **12.1 (Testcontainers)** | `lms-service`, `notification-service` ONLY | Add real Oracle Free + Redis Testcontainers integration test execution to existing `build-lms-service` and `build-notification-service` jobs |
+| **12.2 (Last-Seat)** | `lms-service`, `notification-service` | Existing LMS CI runs the 10-thread concurrency Testcontainers test against real Oracle |
+| **12.3 (Email)** | `lms-service`, `notification-service` | Existing Notification CI runs Spring Mail / SMTP failure-isolation tests |
+| **12.4 (AI Assistant)** | `lms-service`, `notification-service`, **`assistant-service`** | Add `build-assistant-service` job (Maven tests + mocked `ChatClient` + non-root Docker build) |
+| **12.5–12.6 (Auth + Refresh)** | + **`auth-service`** | Add `build-auth-service` job (Maven tests + Oracle `AUTH` Testcontainers + non-root Docker build) |
+| **12.7 (API Gateway)** | + **`api-gateway`** | Add `build-api-gateway` job (Maven tests + route/security `/internal/**` isolation tests + non-root Docker build) |
+| **12.8 (Final Integration)** | **All 5 services** | Validate all 5 builds/Docker images, `docker compose config`, service-to-service contracts, auth/authz, and end-to-end integration workflow |
+
+---
+
+## 3. Dependency & Version Compatibility Validation Policy (Spring Boot 3.4.5)
+
+> **Policy:** No `pom.xml` files are modified in Phase 12.0. Always prefer BOM-managed versions. Do NOT assume compatibility of candidate BOMs (`Spring Cloud`, `Spring AI`) until verified against Maven Central and Spring Boot `3.4.5` at the start of the implementing phase.
+
+| Technology | Target Module(s) | Planned Version / Source | Boot 3.4.5 Compatibility Status | Validation Action & Open Questions |
 |---|---|---|---|---|
-| **B1** | `api-gateway` | `org.springframework.cloud:spring-cloud-dependencies` (BOM) + `spring-cloud-starter-gateway` (Reactive WebFlux) | **`2024.0.1`** (Moorgate) | Official Spring Cloud 2024.0.x release train targets Spring Boot 3.4.x (`spring.io/projects/spring-cloud`). Do NOT mix `spring-boot-starter-web` with reactive Gateway. |
-| **B2** | `auth-service` | `spring-boot-starter-data-jpa`, `jjwt 0.12.6` | Managed by Boot `3.4.5` / `0.12.6` | Matches existing `lms-service` & `notification-service` JWT stack identically. |
-| **B3** | `auth-service` | `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-data-jpa`, `ojdbc11`, `jjwt 0.12.6`, `springdoc 2.8.5` | Managed by Boot `3.4.5` | Zero new third-party dependencies beyond existing project stack. |
-| **B4** | `assistant-service` | `org.springframework.ai:spring-ai-bom` + `spring-ai-starter-model-openai` / `spring-ai-starter-model-ollama` / Gemini OpenAI-compatible or Vertex starter | **`1.0.0`** (GA, targets Spring Boot 3.4.x) | Verify exact artifact IDs (`spring-ai-starter-model-*`) against Maven Central during 12.4; pin BOM in `dependencyManagement`. |
-| **B5** | `lms-service` | Jakarta Persistence `@Version` + `LockModeType.OPTIMISTIC_FORCE_INCREMENT` | Managed by Boot `3.4.5` (Hibernate `6.6.13.Final`) | Zero new dependencies required. |
-| **B6** | `notification-service` | `org.springframework.boot:spring-boot-starter-mail` | Managed by Boot `3.4.5` | Uses Jakarta Mail (`angus-mail`); MailHog Docker image `mailhog/mailhog:v1.0.1` (or `axllent/mailpit` if ARM/amd64 compatibility needed — default `mailhog/mailhog:latest` per PDF p. 15). |
-| **B7** | `lms-service`, `notification-service` | `org.springframework.boot:spring-boot-testcontainers`, `org.testcontainers:junit-jupiter`, `org.testcontainers:oracle-free` | Managed by Boot `3.4.5` (Testcontainers `1.20.x`) | Uses `gvenzl/oracle-free:23-slim-faststart` and `redis:7-alpine` (`GenericContainer`). |
+| **Oracle JDBC (`ojdbc11`)** | `lms`, `notification`, `auth` | `23.5.0.24.07` (managed by Boot `3.4.5`) | **VERIFIED** (already in production POMs) | Keep consistent across all Oracle-backed services |
+| **Redis (`spring-boot-starter-data-redis`)** | `lms-service` | Managed by Boot `3.4.5` | **VERIFIED** (already in `lms-service/pom.xml`) | Reuse for atomic Lua rate limiter in 12.4 |
+| **Spring Mail (`spring-boot-starter-mail`)** | `notification-service` | Managed by Boot `3.4.5` | **VERIFIED (BOM-MANAGED)** | Add in Phase 12.3; zero version override needed |
+| **Testcontainers (`spring-boot-testcontainers`, `oracle-free`, `junit-jupiter`)** | `lms`, `notification`, `auth` | Managed by Boot `3.4.5` (`testcontainers 1.20.x`) | **CANDIDATE — VERIFY IN 12.1** | Confirm `org.testcontainers:oracle-free` artifact coordinates and startup speed on GitHub Actions `ubuntu-latest` in 12.1 |
+| **Spring AI (`spring-ai-bom` + model starters)** | `assistant-service` | Candidate: `1.0.0` GA BOM | **CANDIDATE — VERIFY IN 12.4** | Verify exact Spring AI `1.0.x` GA release and starter artifact IDs (`openai`, `ollama`, `vertex-ai-gemini`) against Spring Boot `3.4.5` / Spring Framework `6.2.6` at start of 12.4 |
+| **Spring Cloud Gateway (`spring-cloud-dependencies`)** | `api-gateway` | Candidate: `2024.0.x` (Moorgate) BOM | **CANDIDATE — VERIFY IN 12.7** | Verify exact `2024.0.x` patch release compatible with Boot `3.4.5` at start of 12.7; enforce WebFlux-only (never mix `spring-boot-starter-web`) |
