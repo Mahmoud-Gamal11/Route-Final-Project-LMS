@@ -52,21 +52,22 @@
 
 ---
 
-### ADR-05 — Wire-Carried `recipientEmail` + Crash-Safe `NOTIFY.EMAIL_OUTBOX` (Email Notifications)
+### ADR-05 — Wire-Carried `recipientEmail` + Crash-Safe Lease-Based `NOTIFY.EMAIL_OUTBOX` (Email Notifications)
 - **Status:** `PLANNED — NOT IMPLEMENTED` (Target: **Phase 12.3**)
-- **Context / Problem:** `notification-service` must email every notification without querying `LMS.USERS`, and `@TransactionalEventListener(AFTER_COMMIT)` alone would lose emails if the JVM crashes right after DB commit.
-- **Chosen Approach:** `lms-service` resolves email from `LMS.USERS` and passes `recipientEmail` in `InternalNotificationEvent`. `notification-service` persists `NOTIFY.NOTIFICATIONS` + durable `NOTIFY.EMAIL_OUTBOX` (`idempotency_key UNIQUE`, `status`, `attempts`, `next_retry_at`, `version`) in one local transaction. `AFTER_COMMIT` may trigger immediate dispatch, while `EMAIL_OUTBOX` is the crash-safe source of truth polled by a `@Scheduled` worker with atomic claim, bounded retry (max 3), backoff, and operator-visible `FAILED_NEEDS_INTERVENTION`.
-- **Alternatives Considered:** In-memory async listener only (rejected: loses emails on crash/restart); cross-schema query to `LMS.USERS` (rejected: violates DB-per-service).
-- **Validation Criteria:** Crash/restart pending-delivery test, SMTP outage/recovery retry test, duplicate event & duplicate worker tests, and MailHog delivery test all pass.
+- **Context / Problem:** `notification-service` must email every notification without querying `LMS.USERS`; `@TransactionalEventListener(AFTER_COMMIT)` alone loses emails on JVM crash; and a worker crashing after marking a row `PROCESSING` could leave it permanently stuck.
+- **Chosen Approach:** `lms-service` resolves email from `LMS.USERS` and passes `recipientEmail` in `InternalNotificationEvent`. `notification-service` persists `NOTIFY.NOTIFICATIONS` + durable `NOTIFY.EMAIL_OUTBOX` (`idempotency_key UNIQUE`, `status`, `attempts`, `next_retry_at`, `locked_until`, `locked_by`, `version`) in one local transaction. Workers claim due `PENDING` rows OR expired `PROCESSING` leases (`locked_until < now`) atomically with a lease timeout (e.g., 60s), retry transient failures (max 3 with backoff), and mark permanent failures `FAILED_NEEDS_INTERVENTION`.
+- **Delivery Semantics & Trade-offs:** External SMTP delivery under retry is **at-least-once**, not strictly exactly-once: DB `idempotency_key` prevents duplicate outbox rows and atomic lease claims prevent concurrent sends, but a crash *after* SMTP acceptance and *before* committing `SENT` can trigger a retry duplicate after lease expiry. Provider-side idempotency keys may optionally narrow this window in production.
+- **Alternatives Considered:** In-memory async listener only (rejected: loses emails on crash/restart); unleased `PROCESSING` status (rejected: stuck rows on worker crash); cross-schema query to `LMS.USERS` (rejected: violates DB-per-service).
+- **Validation Criteria:** Crash-after-claim + lease-expiration recovery, SMTP-accepted-then-crash-before-`SENT`, uncertain SMTP retry, duplicate worker claims, recorded `SENT` non-resend, and MailHog delivery tests all pass.
 
 ---
 
-### ADR-06 — Atomic Redis Lua Rate Limiter & Single-Instance `Semaphore(5)` AI Concurrency
-- **Status:** `PLANNED — NOT IMPLEMENTED` for atomic Lua + Option A `Semaphore(5)` / `DEFERRED TO PHASE 12.4` for default AI provider (Target: **Phase 12.4**)
-- **Context / Problem:** Non-atomic `GET`-then-`INCR` allows >10 concurrent `ask` requests; unbounded parallel AI feedback calls can overwhelm LLM quotas/threads; and a Java `Semaphore(5)` is process-local, not globally distributed.
-- **Chosen Approach:** Single atomic Redis Lua script (`INCR` + conditional `EXPIRE 3600`) keyed strictly by JWT `userId` (11th → `429`; Redis outage → `503`, never silent bypass). For instructor `ai-feedback`, adopt **Option A**: constrain the bonus Docker Compose deployment to **1 `lms-service` / 1 `assistant-service` instance (`replicas: 1`)** so process-local `Semaphore(5)` (with bounded `tryAcquire` and `finally` release) enforces the global max of 5; writes only `aiFeedbackDraft` (never grades).
-- **Alternatives Considered:** Option B — Redis-backed distributed semaphore with atomic lease TTL and crash recovery (deferred unless horizontal scaling to >1 instance is required).
-- **Validation Criteria:** 15 concurrent `ask` requests → exact 10 allowed, 5 `429`; 10 concurrent `ai-feedback` requests → max 5 active simultaneously; failed AI calls release permits; Compose config proves `replicas: 1`.
+### ADR-06 — Atomic Redis Lua Rate Limiter & `assistant-service`-Local `Semaphore(5)` AI Concurrency
+- **Status:** `PLANNED — NOT IMPLEMENTED` for atomic Lua + `assistant-service` `Semaphore(5)` / `DEFERRED TO PHASE 12.4` for default AI provider (Target: **Phase 12.4**)
+- **Context / Problem:** Non-atomic `GET`-then-`INCR` allows >10 concurrent `ask` requests; unbounded parallel AI feedback calls can overwhelm LLM quotas/threads; and a Java `Semaphore(5)` is process-local, so it must live at the actual AI invocation boundary inside `assistant-service`.
+- **Chosen Approach:** Single atomic Redis Lua script (`INCR` + conditional `EXPIRE 3600`) in `lms-service` keyed strictly by JWT `userId` (11th → `429`; Redis outage → `503`, never silent bypass). For instructor `ai-feedback`, enforce `Semaphore(5)` **inside `assistant-service`** at the `ChatClient` invocation boundary (bounded `tryAcquire` + `finally` release; `lms-service` does not claim global AI concurrency enforcement) and constrain deployment specifically to **exactly 1 running `assistant-service` instance (`replicas: 1`)**; writes only `aiFeedbackDraft` (never grades).
+- **Alternatives Considered:** Option B — Redis-backed distributed concurrency limiter with atomic lease TTL and crash recovery (required only if `assistant-service` is horizontally scaled to >1 instance later).
+- **Validation Criteria:** 15 concurrent `ask` requests → exact 10 allowed, 5 `429`; 10 concurrent `ai-feedback` requests hitting `assistant-service` → max 5 simultaneous `ChatClient` calls; failed AI calls release permits; deployment check verifies exactly 1 running `assistant-service` instance.
 
 ---
 

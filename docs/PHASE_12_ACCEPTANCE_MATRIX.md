@@ -31,20 +31,19 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 ### Bonus 6 — Email Notifications (+5 Points) — Phase 12.3
 - **Requirement (PDF p. 15):** `notification-service` sends every notification as an email via Spring Mail; add MailHog to `docker-compose.yml`.
 - **Dependencies:** Existing `notification-service` + `lms-service` `NotificationClient`.
-- **DB / API / Security Impact:** Add `recipientEmail` to `InternalNotificationEvent` wire payloads (no cross-schema DB queries); add durable `NOTIFY.EMAIL_OUTBOX` table (`idempotency_key UNIQUE`, `status`, `attempts`, `next_retry_at`, `version`) persisted in the same local transaction as `NOTIFY.NOTIFICATIONS`; add MailHog (`1025`/`8025`) in `docker-compose.yml`; no SMTP secrets in Git.
+- **DB / API / Security Impact:** Add `recipientEmail` to `InternalNotificationEvent` wire payloads (no cross-schema DB queries); add durable `NOTIFY.EMAIL_OUTBOX` table (`idempotency_key UNIQUE`, `status`, `attempts`, `next_retry_at`, `locked_until`, `locked_by`, `version`) persisted in the same local transaction as `NOTIFY.NOTIFICATIONS`; add MailHog (`1025`/`8025`) in `docker-compose.yml`; no SMTP secrets in Git.
 - **Positive Tests:** `ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, and `CERTIFICATE_ISSUED` each persist an in-app notification + durable `EMAIL_OUTBOX` row and deliver 1 matching email to MailHog/mock SMTP (`status=SENT`).
-- **Negative / Crash-Recovery / Failure Tests:**
-  1. Missing `recipientEmail` → in-app notification persists, outbox marked `SKIPPED_INVALID_EMAIL`.
-  2. Invalid email format → in-app persists, outbox marked `SKIPPED_INVALID_EMAIL`.
-  3. **Crash after notification persistence (before async dispatch):** outbox row stays `PENDING` in DB; background worker discovers and delivers email after restart.
-  4. **Process restart with pending deliveries:** pending outbox rows survive restart and are processed cleanly.
-  5. **SMTP unavailable / timeout → recovery:** in-app notification remains readable throughout SMTP outage; bounded retry (max 3 with backoff) succeeds once SMTP recovers.
-  6. **Duplicate event delivery:** unique `idempotency_key` prevents creating/sending a second email.
-  7. **Duplicate worker processing:** atomic status claim / optimistic lock ensures concurrent workers never send the same outbox row twice.
-  8. **Already-`SENT` delivery:** never re-sent on subsequent worker polls.
-  9. Upstream LMS operation remains successful regardless of SMTP failure.
+- **Negative / Crash-Recovery / Failure Tests (Honest At-Least-Once Semantics):**
+  1. Missing / invalid `recipientEmail` → in-app notification persists, outbox marked `SKIPPED_INVALID_EMAIL`.
+  2. **Crash after claim before SMTP send:** row stuck in `PROCESSING` with `locked_until`; once lease expires, another worker reclaims and delivers it.
+  3. **Lease expiration and recovery:** expired `PROCESSING` row (`locked_until < now`) is reclaimed atomically without manual intervention.
+  4. **SMTP accepted, followed by crash before `SENT` persistence:** row remains `PROCESSING` until lease expires, then retries under documented at-least-once semantics (residual duplicate-delivery window explicitly documented; never claiming impossible exactly-once external SMTP).
+  5. **Retry after uncertain SMTP outcome / timeout → recovery:** in-app notification remains readable throughout SMTP outage; bounded retry (max 3 with backoff) succeeds once SMTP recovers.
+  6. **Duplicate worker claims & duplicate event delivery:** atomic claim (`UPDATE ... WHERE (status='PENDING' ...) OR (status='PROCESSING' AND locked_until < :now)`) prevents concurrent duplicate claims; unique `idempotency_key` prevents duplicate outbox rows.
+  7. **Successful recorded `SENT` delivery:** never intentionally resent on subsequent worker polls.
+  8. Upstream LMS operation remains successful regardless of SMTP failure.
 - **CI Verification:** `notification-service` Maven tests + `docker compose config` pass in CI.
-- **Definition of Done:** All crash-safe outbox, restart, retry, duplicate-prevention, and SMTP-isolation scenarios pass; MailHog documented in README.
+- **Definition of Done:** All lease-recovery, crash-window, retry, duplicate-claim, and SMTP-isolation scenarios pass; MailHog and at-least-once semantics documented in README.
 
 ---
 
@@ -53,7 +52,7 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 - **Dependencies:** Phase 12.1 (Redis Testcontainer for atomic Lua rate limiter).
 - **DB / API / Security Impact:** `ALTER TABLE lms.submissions ADD (ai_feedback_draft CLOB)`; internal `assistant-service` endpoints protected by `X-Internal-Key`; student ID read exclusively from JWT; no AI API keys in Git.
 - **Positive Tests:** Enrolled student receives lesson-grounded answer; out-of-scope question returns explicit "not covered by lesson" response; instructor generates `aiFeedbackDraft` for all ungraded submissions while `score`/`finalScore`/`status` stay untouched (`SUBMITTED`).
-- **Negative / Concurrency Tests:** (1) Unenrolled student → `403`; (2) non-owning instructor / student on `ai-feedback` → `403`; (3) requests 1–10 succeed, request 11 within 1 hour (even across different lessons/params) → `429`; (4) 15 concurrent `ask` requests by same student → **exact 10 allowed, 5 return `429`** (atomic Lua script); (5) `assistant-service` down/timeout → `503 ASSISTANT_UNAVAILABLE`; (6) 10 parallel `ai-feedback` submissions → max observed simultaneous AI calls `<= 5` (process-local `Semaphore(5)`) and permits released even after exceptions/timeouts; (7) **single-instance deployment check:** `docker-compose.yml` explicitly constrains `lms-service` and `assistant-service` to 1 instance (`replicas: 1`) so process-local `Semaphore(5)` enforces the global limit.
+- **Negative / Concurrency Tests:** (1) Unenrolled student → `403`; (2) non-owning instructor / student on `ai-feedback` → `403`; (3) requests 1–10 succeed, request 11 within 1 hour (even across different lessons/params) → `429`; (4) 15 concurrent `ask` requests by same student → **exact 10 allowed, 5 return `429`** (atomic Lua script); (5) `assistant-service` down/timeout → `503 ASSISTANT_UNAVAILABLE`; (6) 10 parallel `ai-feedback` requests hitting `assistant-service` → max observed simultaneous AI provider (`ChatClient`) calls `<= 5` enforced by `Semaphore(5)` **inside `assistant-service`**, with permits released in `finally` even after exceptions/timeouts; (7) **single-instance deployment check:** verifies exactly **one running `assistant-service` instance (`replicas: 1`)** in `docker-compose.yml` (LMS does not claim to enforce the global AI concurrency limit).
 - **CI Verification:** `build-assistant-service` (mocked `ChatClient` + non-root Docker build) and updated `build-lms-service` pass in CI.
 - **Definition of Done:** Grounding, atomic rate limit, `503` handling, `Semaphore(5)`, and draft-only persistence all verified.
 
