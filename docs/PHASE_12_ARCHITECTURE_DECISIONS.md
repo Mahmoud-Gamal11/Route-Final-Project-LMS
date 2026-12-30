@@ -2,9 +2,11 @@
 
 **Date:** 2026-12-30  
 **Status Legend:**
-- **CONFIRMED:** Aligned directly with mandatory PDF requirements and existing verified architecture.
-- **PROPOSED:** Recommended engineering approach awaiting owner sign-off at the relevant phase gate.
-- **DEFERRED TO PHASE 12.X:** Intentionally left open until its implementing phase so Phase 12.1 is not blocked.
+- **PLANNED — NOT IMPLEMENTED:** Planned architecture aligned with the official PDF; implementation has NOT started and final confirmation requires completing the target phase and passing its acceptance tests.
+- **PROPOSED:** Recommended engineering approach awaiting owner sign-off at the relevant phase gate (NOT implemented).
+- **DEFERRED TO PHASE 12.X:** Intentionally left open until its implementing phase so Phase 12.1 is not blocked (NOT implemented).
+
+> **Note:** No Phase 12 bonus feature has been implemented yet. Every ADR below describes planned future work only.
 
 ---
 
@@ -16,7 +18,7 @@
 - **Trade-offs:** Slight eventual-consistency window (milliseconds when LMS is healthy; seconds during outage) in exchange for zero lost users and no extra broker.
 - **Security Implications:** `POST /internal/users` requires `X-Internal-Key` and is blocked at API Gateway.
 - **Failure Behavior:** Bounded retries mark `FAILED_NEEDS_INTERVENTION` with `ERROR` log (no passwords in outbox payload).
-- **Validation Criteria:** Integration test kills/mocks LMS down during register → outbox row stays `PENDING` → LMS recovers → retry reconciles user cleanly with identical `id`.
+- **Validation Criteria:** Integration test kills/mocks LMS down during register → outbox row stays `PENDING` → LMS recovers → retry reconciles user cleanly with identical `id`; pre-drop rollback test passes before dropping `LMS.USERS.PASSWORD`.
 
 ---
 
@@ -42,33 +44,34 @@
 ---
 
 ### ADR-04 — `OPTIMISTIC_FORCE_INCREMENT` + Outer Single-Retry Wrapper (Last-Seat)
-- **Status:** `CONFIRMED` (Implemented in **Phase 12.2**)
+- **Status:** `PLANNED — NOT IMPLEMENTED` (Target: **Phase 12.2**; depends on Phase 12.1 Testcontainers)
 - **Context / Problem:** Enrolling inserts into `enrollments` without modifying `cohorts`, so `@Version` alone would not detect last-seat races.
 - **Chosen Approach:** Add `@Version Long version` on `Cohort`, acquire `LockModeType.OPTIMISTIC_FORCE_INCREMENT` inside `EnrollmentService`, and wrap in an outer non-transactional facade performing **at most 1 automatic retry** on `ObjectOptimisticLockingFailureException`.
 - **Alternatives Considered:** Pessimistic `SELECT FOR UPDATE` (rejected: PDF p. 15 explicitly mandates `@Version` optimistic locking + 1 retry); unbounded retry loop (rejected: violates spec & risks livelock).
-- **Validation Criteria:** 10 concurrent threads on 1 free seat in real Oracle Testcontainer → exact 1 `201`, 9 `409 COHORT_FULL`, DB count = 1.
+- **Validation Criteria:** 10 concurrent threads on 1 free seat in real Oracle Testcontainer (Phase 12.2) → exact 1 `201`, 9 `409 COHORT_FULL`, DB count = 1.
 
 ---
 
-### ADR-05 — Wire-Carried `recipientEmail` + Async Failure-Isolated SMTP (Email Notifications)
-- **Status:** `CONFIRMED` (Implemented in **Phase 12.3**)
-- **Context / Problem:** `notification-service` must email every notification without querying `LMS.USERS`.
-- **Chosen Approach:** `lms-service` resolves email from `LMS.USERS` and passes `recipientEmail` in `InternalNotificationEvent`. `notification-service` persists the in-app notification first, then sends email asynchronously with bounded retry (max 3), idempotency key, and `SKIPPED_INVALID_EMAIL` / `FAILED` status tracking.
-- **Alternatives Considered:** Cross-schema query to `LMS.USERS` (rejected: violates DB-per-service); synchronous HTTP lookup back to LMS (rejected: tight coupling and latency).
-- **Validation Criteria:** All 8 positive/negative/SMTP-failure/duplicate test cases pass with MailHog/mock SMTP.
+### ADR-05 — Wire-Carried `recipientEmail` + Crash-Safe `NOTIFY.EMAIL_OUTBOX` (Email Notifications)
+- **Status:** `PLANNED — NOT IMPLEMENTED` (Target: **Phase 12.3**)
+- **Context / Problem:** `notification-service` must email every notification without querying `LMS.USERS`, and `@TransactionalEventListener(AFTER_COMMIT)` alone would lose emails if the JVM crashes right after DB commit.
+- **Chosen Approach:** `lms-service` resolves email from `LMS.USERS` and passes `recipientEmail` in `InternalNotificationEvent`. `notification-service` persists `NOTIFY.NOTIFICATIONS` + durable `NOTIFY.EMAIL_OUTBOX` (`idempotency_key UNIQUE`, `status`, `attempts`, `next_retry_at`, `version`) in one local transaction. `AFTER_COMMIT` may trigger immediate dispatch, while `EMAIL_OUTBOX` is the crash-safe source of truth polled by a `@Scheduled` worker with atomic claim, bounded retry (max 3), backoff, and operator-visible `FAILED_NEEDS_INTERVENTION`.
+- **Alternatives Considered:** In-memory async listener only (rejected: loses emails on crash/restart); cross-schema query to `LMS.USERS` (rejected: violates DB-per-service).
+- **Validation Criteria:** Crash/restart pending-delivery test, SMTP outage/recovery retry test, duplicate event & duplicate worker tests, and MailHog delivery test all pass.
 
 ---
 
-### ADR-06 — Atomic Redis Lua Rate Limiter & `Semaphore(5)` AI Concurrency
-- **Status:** `CONFIRMED` for atomic Lua + `Semaphore(5)` / `DEFERRED TO PHASE 12.4` for default AI provider
-- **Context / Problem:** Non-atomic `GET`-then-`INCR` allows >10 concurrent `ask` requests; unbounded parallel AI feedback calls can overwhelm LLM quotas/threads.
-- **Chosen Approach:** Single atomic Redis Lua script (`INCR` + conditional `EXPIRE 3600`) keyed strictly by JWT `userId` (11th → `429`; Redis outage → `503`, never silent bypass). Instructor `ai-feedback` uses service-wide `Semaphore(5)` with bounded `tryAcquire` and `finally` release; writes only `aiFeedbackDraft` (never grades).
-- **Validation Criteria:** 15 concurrent `ask` requests → exact 10 allowed, 5 `429`; 10 concurrent `ai-feedback` requests → max 5 active simultaneously; failed AI calls release permits.
+### ADR-06 — Atomic Redis Lua Rate Limiter & Single-Instance `Semaphore(5)` AI Concurrency
+- **Status:** `PLANNED — NOT IMPLEMENTED` for atomic Lua + Option A `Semaphore(5)` / `DEFERRED TO PHASE 12.4` for default AI provider (Target: **Phase 12.4**)
+- **Context / Problem:** Non-atomic `GET`-then-`INCR` allows >10 concurrent `ask` requests; unbounded parallel AI feedback calls can overwhelm LLM quotas/threads; and a Java `Semaphore(5)` is process-local, not globally distributed.
+- **Chosen Approach:** Single atomic Redis Lua script (`INCR` + conditional `EXPIRE 3600`) keyed strictly by JWT `userId` (11th → `429`; Redis outage → `503`, never silent bypass). For instructor `ai-feedback`, adopt **Option A**: constrain the bonus Docker Compose deployment to **1 `lms-service` / 1 `assistant-service` instance (`replicas: 1`)** so process-local `Semaphore(5)` (with bounded `tryAcquire` and `finally` release) enforces the global max of 5; writes only `aiFeedbackDraft` (never grades).
+- **Alternatives Considered:** Option B — Redis-backed distributed semaphore with atomic lease TTL and crash recovery (deferred unless horizontal scaling to >1 instance is required).
+- **Validation Criteria:** 15 concurrent `ask` requests → exact 10 allowed, 5 `429`; 10 concurrent `ai-feedback` requests → max 5 active simultaneously; failed AI calls release permits; Compose config proves `replicas: 1`.
 
 ---
 
 ### ADR-07 — Gateway-Only Public Exposure & `/internal/**` Isolation
-- **Status:** `PROPOSED` (Finalized in **Phase 12.7**)
+- **Status:** `PROPOSED` (Target: **Phase 12.7** — NOT implemented)
 - **Context / Problem:** `/internal/**` must never be reachable outside Docker network.
 - **Chosen Approach:** Reactive Spring Cloud Gateway (`api-gateway`) takes external port `8080`, routes only `/api/v1/auth/**`, `/api/v1/notifications/**`, and `/api/**`; internal services expose no host ports in prod Compose.
 - **Validation Criteria:** Gateway integration tests prove all 3 routes work and `/internal/**` returns `404`.
@@ -76,9 +79,9 @@
 ---
 
 ### ADR-08 — Dual Test Tier (Fast H2 + Real Oracle 23ai & Redis 7 Testcontainers)
-- **Status:** `CONFIRMED` (Implemented in **Phase 12.1**)
+- **Status:** `PLANNED — NOT IMPLEMENTED` (Target: **Phase 12.1**)
 - **Context / Problem:** H2 hides Oracle-specific bugs (`ORA-22848`, NULL ordering, locking), while running all 301 unit tests on Oracle containers is too slow.
-- **Chosen Approach:** Preserve all 301 fast H2 tests; add real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`) + Redis 7 Testcontainers `*IT.java` suites running in Maven & GitHub Actions, explicitly noting 23ai CI vs local 26ai Free differences.
+- **Chosen Approach:** Preserve all 301 fast H2 tests; add real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`) + Redis 7 Testcontainers `*IT.java` suites in Phase 12.1 covering **existing** LMS & Notification behavior (no `@Version` dependency until Phase 12.2), explicitly noting 23ai CI vs local 26ai Free differences.
 - **Validation Criteria:** Real Oracle + Redis Testcontainers ITs pass in GitHub Actions on `lms-service` and `notification-service`.
 
 ---

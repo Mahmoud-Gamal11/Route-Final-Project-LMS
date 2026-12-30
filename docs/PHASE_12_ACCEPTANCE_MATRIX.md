@@ -10,7 +10,7 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 - **Requirement (PDF pp. 15–16):** Run `@SpringBootTest` against real Oracle and Redis containers started by Testcontainers, including inside GitHub Actions.
 - **Dependencies:** Existing `lms-service` & `notification-service` + `database/init/01..04*.sql`.
 - **DB / API / Security Impact:** Zero production API/schema changes; test profile runs `ddl-auto=validate` against real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`) and real `redis:7-alpine`.
-- **Positive Tests:** (1) `ddl-auto=validate` succeeds on real Oracle `LMS` & `NOTIFY`; (2) `CohortReportRepository.findByMinEnrollments` executes against real Oracle `COHORT_REPORT_VIEW` (`@Immutable`, `:minEnrollments`, NULL-last); (3) `CourseRepository`/`CourseService` CLOB queries execute without `ORA-22848`; (4) Redis cache miss → `courses::{id}` created with TTL > 0 → cache hit executes 0 SQL → update/lesson evicts key; (5) transaction rollback reverts Oracle rows cleanly.
+- **Positive Tests:** (1) `ddl-auto=validate` succeeds on real Oracle `LMS` & `NOTIFY` schemas; (2) `CohortReportRepository.findByMinEnrollments` executes against real Oracle `COHORT_REPORT_VIEW` (`@Immutable`, `:minEnrollments`, NULL-last); (3) `CourseRepository`/`CourseService` CLOB queries execute without `ORA-22848`; (4) Redis cache miss → `courses::{id}` created with TTL > 0 → cache hit executes 0 SQL → update/lesson/publish/archive evicts key; (5) existing transaction rollback reverts Oracle rows cleanly. *(Does NOT require future `@Version` from Phase 12.2.)*
 - **Negative / Failure Tests:** (1) Constraint violation (`CHECK`/`UNIQUE`) rejected by real Oracle; (2) Redis container stopped → application handles unavailability predictably and recovers when Redis restarts; (3) TTL expiration causes cache miss after configured test TTL elapses.
 - **CI Verification:** GitHub Actions runs real Oracle + Redis Testcontainers on `lms-service` and `notification-service` jobs and exits 0.
 - **Definition of Done:** All Oracle + Redis Testcontainers ITs pass locally and in GitHub Actions; report explicitly documents 23ai CI vs local 26ai differences.
@@ -31,11 +31,20 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 ### Bonus 6 — Email Notifications (+5 Points) — Phase 12.3
 - **Requirement (PDF p. 15):** `notification-service` sends every notification as an email via Spring Mail; add MailHog to `docker-compose.yml`.
 - **Dependencies:** Existing `notification-service` + `lms-service` `NotificationClient`.
-- **DB / API / Security Impact:** Add `recipientEmail` to `InternalNotificationEvent` wire payloads (no cross-schema DB queries); track email delivery status & idempotency in `NOTIFY` schema; MailHog (`1025`/`8025`) in `docker-compose.yml`; no SMTP secrets in Git.
-- **Positive Tests:** `ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, and `CERTIFICATE_ISSUED` each persist an in-app notification AND send 1 matching email asynchronously to MailHog/mock SMTP (`email_status=SENT`).
-- **Negative / Failure Tests:** (1) Missing `recipientEmail` → in-app notification persists, email skipped (`SKIPPED_INVALID_EMAIL`); (2) invalid email format → in-app persists, email skipped; (3) SMTP unavailable → retries bounded (max 3), marks `FAILED`, in-app notification persists & LMS call unaffected; (4) SMTP timeout → isolated, does not block HTTP response; (5) transient SMTP failure followed by success on retry → delivers once; (6) duplicate event / retry after `SENT` → zero duplicate emails sent.
+- **DB / API / Security Impact:** Add `recipientEmail` to `InternalNotificationEvent` wire payloads (no cross-schema DB queries); add durable `NOTIFY.EMAIL_OUTBOX` table (`idempotency_key UNIQUE`, `status`, `attempts`, `next_retry_at`, `version`) persisted in the same local transaction as `NOTIFY.NOTIFICATIONS`; add MailHog (`1025`/`8025`) in `docker-compose.yml`; no SMTP secrets in Git.
+- **Positive Tests:** `ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, and `CERTIFICATE_ISSUED` each persist an in-app notification + durable `EMAIL_OUTBOX` row and deliver 1 matching email to MailHog/mock SMTP (`status=SENT`).
+- **Negative / Crash-Recovery / Failure Tests:**
+  1. Missing `recipientEmail` → in-app notification persists, outbox marked `SKIPPED_INVALID_EMAIL`.
+  2. Invalid email format → in-app persists, outbox marked `SKIPPED_INVALID_EMAIL`.
+  3. **Crash after notification persistence (before async dispatch):** outbox row stays `PENDING` in DB; background worker discovers and delivers email after restart.
+  4. **Process restart with pending deliveries:** pending outbox rows survive restart and are processed cleanly.
+  5. **SMTP unavailable / timeout → recovery:** in-app notification remains readable throughout SMTP outage; bounded retry (max 3 with backoff) succeeds once SMTP recovers.
+  6. **Duplicate event delivery:** unique `idempotency_key` prevents creating/sending a second email.
+  7. **Duplicate worker processing:** atomic status claim / optimistic lock ensures concurrent workers never send the same outbox row twice.
+  8. **Already-`SENT` delivery:** never re-sent on subsequent worker polls.
+  9. Upstream LMS operation remains successful regardless of SMTP failure.
 - **CI Verification:** `notification-service` Maven tests + `docker compose config` pass in CI.
-- **Definition of Done:** All 8 email/failure scenarios pass; MailHog documented in README.
+- **Definition of Done:** All crash-safe outbox, restart, retry, duplicate-prevention, and SMTP-isolation scenarios pass; MailHog documented in README.
 
 ---
 
@@ -44,7 +53,7 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 - **Dependencies:** Phase 12.1 (Redis Testcontainer for atomic Lua rate limiter).
 - **DB / API / Security Impact:** `ALTER TABLE lms.submissions ADD (ai_feedback_draft CLOB)`; internal `assistant-service` endpoints protected by `X-Internal-Key`; student ID read exclusively from JWT; no AI API keys in Git.
 - **Positive Tests:** Enrolled student receives lesson-grounded answer; out-of-scope question returns explicit "not covered by lesson" response; instructor generates `aiFeedbackDraft` for all ungraded submissions while `score`/`finalScore`/`status` stay untouched (`SUBMITTED`).
-- **Negative / Concurrency Tests:** (1) Unenrolled student → `403`; (2) non-owning instructor / student on `ai-feedback` → `403`; (3) requests 1–10 succeed, request 11 within 1 hour (even across different lessons/params) → `429`; (4) 15 concurrent `ask` requests by same student → **exact 10 allowed, 5 return `429`** (atomic Lua script); (5) `assistant-service` down/timeout → `503 ASSISTANT_UNAVAILABLE`; (6) 10 parallel `ai-feedback` submissions → max observed simultaneous AI calls `<= 5` (`Semaphore(5)`) and permits released even after exceptions/timeouts.
+- **Negative / Concurrency Tests:** (1) Unenrolled student → `403`; (2) non-owning instructor / student on `ai-feedback` → `403`; (3) requests 1–10 succeed, request 11 within 1 hour (even across different lessons/params) → `429`; (4) 15 concurrent `ask` requests by same student → **exact 10 allowed, 5 return `429`** (atomic Lua script); (5) `assistant-service` down/timeout → `503 ASSISTANT_UNAVAILABLE`; (6) 10 parallel `ai-feedback` submissions → max observed simultaneous AI calls `<= 5` (process-local `Semaphore(5)`) and permits released even after exceptions/timeouts; (7) **single-instance deployment check:** `docker-compose.yml` explicitly constrains `lms-service` and `assistant-service` to 1 instance (`replicas: 1`) so process-local `Semaphore(5)` enforces the global limit.
 - **CI Verification:** `build-assistant-service` (mocked `ChatClient` + non-root Docker build) and updated `build-lms-service` pass in CI.
 - **Definition of Done:** Grounding, atomic rate limit, `503` handling, `Semaphore(5)`, and draft-only persistence all verified.
 
@@ -55,9 +64,9 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 - **Dependencies:** Phase 12.1 (Oracle Testcontainer).
 - **DB / API / Security Impact:** New `AUTH` Oracle schema (`auth_users`, `user_sync_outbox`); two-step safe removal of `lms.users.password` (nullable first, drop only after cutover verification); stateless local JWT validation in LMS & Notification (`userId`, `fullName`, `role`, `iss`, `aud`, `exp`, `nbf`).
 - **Positive Tests:** Register/login/profile/create-instructor succeed on `auth-service`; `POST /internal/users` creates/upserts matching `id` in `lms.users` without password; LMS & Notification accept `auth-service` JWT locally with zero calls to `auth-service`.
-- **Negative / Failure / Rollback Tests:** (1) `POST /internal/users` missing/wrong `X-Internal-Key` → `401`; (2) duplicate `POST /internal/users` call → idempotent `200`, no duplicate row; (3) LMS down during registration → `auth-service` commits `AUTH_USERS` + `USER_SYNC_OUTBOX(PENDING)`, retry worker reconciles when LMS returns; (4) pre-cutover migration validation rejects duplicate emails; (5) rollback test confirms pre-drop `LMS.USERS` remains intact if cutover aborts.
+- **Negative / Failure / Rollback Tests:** (1) `POST /internal/users` missing/wrong `X-Internal-Key` → `401`; (2) duplicate `POST /internal/users` call → idempotent `200`, no duplicate row; (3) LMS down during registration → `auth-service` commits `AUTH_USERS` + `USER_SYNC_OUTBOX(PENDING)`, retry worker reconciles when LMS returns; (4) pre-cutover migration validation verifies IDs, roles, emails, password hashes, and Oracle sequence alignment and aborts on conflicts; (5) **pre-drop rollback test** verifies legacy `LMS.USERS.PASSWORD` remains intact and rollback succeeds before executing the final column drop.
 - **CI Verification:** `build-auth-service` (Maven + Oracle Testcontainer + non-root Docker build) + LMS/Notification regression pass.
-- **Definition of Done:** Zero passwords in `lms.users`, outbox reconciliation tested & documented in README.
+- **Definition of Done:** Final zero-password-in-LMS acceptance gate passed **only after** verified cutover, JWT local validation, outbox recovery, and pre-drop rollback test all succeed; outbox reconciliation documented in README.
 
 ---
 

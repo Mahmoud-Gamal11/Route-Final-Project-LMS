@@ -43,15 +43,19 @@
 
 ## C. Detailed Design Specifications for High-Risk Bonus Areas
 
-### C.1 Email Notification Reliability (Phase 12.3 — Bonus 6)
-1. **Strict Schema Isolation:** `lms-service` resolves the recipient's email from its own `LMS.USERS` table and includes `recipientEmail` (required on the internal contract) in every `InternalNotificationEvent` payload (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`). `notification-service` NEVER queries `LMS` or `AUTH` schemas.
-2. **In-App Persistence First:** `notification-service` persists the `NOTIFY.NOTIFICATIONS` row inside its transaction first; email dispatch runs asynchronously (`@TransactionalEventListener(AFTER_COMMIT)` on virtual threads) so SMTP outages, timeouts, or invalid emails **never** roll back or invalidate the in-app notification or the upstream LMS operation.
-3. **Missing or Invalid `recipientEmail` Handling:** If `recipientEmail` is null, blank, or fails RFC email format validation, the in-app notification still persists and email delivery is skipped with a structured `WARN` log and status `SKIPPED_INVALID_EMAIL`.
-4. **Delivery Status, Transient Retries & Duplicate Prevention:**
-   - Track email delivery state per notification (`email_status`: `PENDING`, `SENT`, `FAILED`, `SKIPPED_INVALID_EMAIL`; `email_attempts`; `idempotency_key` unique per notification event).
-   - Transient SMTP failures (`MailSendException`, connection timeout, 4xx SMTP codes) retry up to **3 bounded attempts** with exponential backoff (e.g., 2s, 4s, 8s); permanent failures or exhausted retries mark `FAILED` and log `WARN` with notification ID (never logging credentials).
-   - Duplicate prevention: check `email_status == SENT` / unique `idempotency_key` before sending so retries or redelivered internal events never spam duplicate emails.
-5. **MailHog Local Integration:** `docker-compose.yml` adds `mailhog/mailhog` (SMTP `1025`, Web UI `8025`) with `SPRING_MAIL_HOST=mailhog`, `SPRING_MAIL_PORT=1025` for local/Compose email inspection.
+### C.1 Email Notification Reliability — Crash-Safe Durable Outbox (Phase 12.3 — Bonus 6)
+1. **Strict Schema Isolation:** `lms-service` resolves the recipient's email from its own `LMS.USERS` table and passes mandatory `recipientEmail` in every `InternalNotificationEvent` payload (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`). `notification-service` NEVER queries `LMS` or `AUTH` schemas.
+2. **Crash-Safe Durable Persistence (`NOTIFY.EMAIL_OUTBOX`):**
+   - Inside one local `@Transactional` boundary in `notification-service`, persist BOTH the in-app `NOTIFY.NOTIFICATIONS` row AND a durable `NOTIFY.EMAIL_OUTBOX` row (`id`, `notification_id`, `idempotency_key UNIQUE`, `recipient_email`, `subject`, `body`, `status` [`PENDING`, `PROCESSING`, `SENT`, `FAILED_NEEDS_INTERVENTION`, `SKIPPED_INVALID_EMAIL`], `attempts`, `next_retry_at`, `created_at`, `sent_at`, `version`).
+   - **Source of Truth:** The durable `NOTIFY.EMAIL_OUTBOX` table is the source of truth for email delivery. `@TransactionalEventListener(AFTER_COMMIT)` may trigger an immediate best-effort dispatch, **but** if the process crashes right after DB commit (before async dispatch starts), pending rows survive restarts and are automatically discovered by a `@Scheduled` background worker.
+3. **Missing or Invalid `recipientEmail` Handling:** If `recipientEmail` is null, blank, or fails RFC email format validation, `NOTIFY.NOTIFICATIONS` still persists normally and the outbox row is recorded as `SKIPPED_INVALID_EMAIL` with a structured `WARN` log.
+4. **Bounded Retry, Backoff, Duplicate Prevention & Operator Recovery:**
+   - The background worker claims due `PENDING` rows atomically (`UPDATE ... WHERE id=? AND status='PENDING'` / optimistic lock `@Version`) so concurrent workers cannot send the same email twice.
+   - Transient SMTP failures (`MailSendException`, connection timeout, 4xx SMTP codes) increment `attempts`, compute exponential backoff (`next_retry_at`, e.g. 2s / 10s / 30s), and reset status to `PENDING` up to **3 bounded attempts**.
+   - Exhausted retries or permanent SMTP errors mark `FAILED_NEEDS_INTERVENTION` with an `ERROR` log containing `notificationId` and `outboxId` (never logging SMTP credentials) so an operator can inspect and replay.
+   - Idempotency: `idempotency_key` (`UNIQUE`) and status check (`status == SENT`) guarantee that redelivered internal events or duplicate worker runs never send duplicate successful emails.
+   - **Failure Isolation:** Email failures never roll back `NOTIFY.NOTIFICATIONS` or the upstream LMS transaction.
+5. **MailHog Local Integration:** `docker-compose.yml` adds `mailhog/mailhog` (SMTP `1025`, Web UI `8025`) with `SPRING_MAIL_HOST=mailhog`, `SPRING_MAIL_PORT=1025` for local/Compose inspection.
 
 ### C.2 Auth Service Migration Safety & JWT Security (Phase 12.5 & 12.6 — Bonuses 3 & 2)
 1. **ID Preservation & Oracle Sequence Reconciliation:**
@@ -59,9 +63,15 @@
    - Reconcile Oracle identity sequence in `AUTH.AUTH_USERS`: `ALTER TABLE auth.auth_users MODIFY id GENERATED BY DEFAULT AS IDENTITY (START WITH LIMIT VALUE);` so newly registered users never collide with migrated IDs.
 2. **Pre-Cutover Data Validation & Conflict Handling:**
    - Run pre-migration validation queries checking non-null emails, valid roles (`STUDENT`, `INSTRUCTOR`, `ADMIN`), valid BCrypt password hashes, and zero case-insensitive duplicate emails (`GROUP BY LOWER(email) HAVING COUNT(*) > 1`). Abort migration immediately if any conflict is detected.
-3. **Zero-Downtime Password Column Cutover & Rollback Strategy:**
-   - **Rule:** `LMS.USERS.PASSWORD` MUST **NOT** be dropped before Auth migration, `POST /internal/users` synchronization, and end-to-end login/register cutover verification succeed.
-   - **Two-Step Safe Cutover:** (Step 1) Make `LMS.USERS.PASSWORD` nullable so `POST /internal/users` can insert passwordless users while keeping existing hashes intact as rollback safety; (Step 2, after full verification) drop `LMS.USERS.PASSWORD` in a separate post-cutover migration.
+3. **Zero-Downtime Password Column Cutover, Verification & Rollback Strategy:**
+   - **Strict Rule:** `LMS.USERS.PASSWORD` MUST **NOT** be dropped merely because rows were copied to `AUTH.AUTH_USERS`. Existing LMS password data must remain available until ALL post-cutover verifications succeed.
+   - **Mandatory Pre-Drop Verification Gates:**
+     1. Migration validation confirms 100% match of user IDs, roles, emails, BCrypt password hashes, and Oracle identity sequence alignment (`START WITH LIMIT VALUE`).
+     2. Auth registration and login work post-cutover on `auth-service`.
+     3. Both `lms-service` and `notification-service` validate Auth-issued JWTs locally without calling `auth-service`.
+     4. Outbox user synchronization (`POST /internal/users`) is verified to recover cleanly after temporary LMS unavailability.
+     5. **Rollback is explicitly tested before dropping `LMS.USERS.PASSWORD`.**
+   - **Two-Step Cutover:** (Step 1) Make `LMS.USERS.PASSWORD` nullable so passwordless synced rows succeed while legacy hashes stay intact for instant rollback; (Step 2, **only after all 5 gates above pass**) drop `LMS.USERS.PASSWORD` to satisfy the final zero-password-in-LMS requirement.
    - **Rollback:** Before Step 2, rollback simply routes `/api/v1/auth/**` back to `lms-service` with zero data loss. After Step 2, restore from pre-cutover Oracle Data Pump / table export snapshot.
 4. **Idempotent User Synchronization (`POST /internal/users`) & Failure Reconciliation:**
    - Protected strictly by `X-Internal-Key` (returns `401` if missing/invalid; unreachable externally via Gateway).
@@ -75,13 +85,14 @@
    - **Refresh Tokens (Phase 12.6):** 256-bit `SecureRandom` opaque token returned once; `SHA-256(token)` stored in `AUTH.REFRESH_TOKENS` (`expiresAt = now + 7 days`, `revoked = false`); rotated on every `/api/v1/auth/refresh`; replay of a revoked token revokes all user sessions and returns `401`.
 
 ### C.3 Testcontainers — Real Infrastructure Verification (Phase 12.1 — Bonus 7)
-1. **Oracle Integration Coverage (`OracleIntegrationTest`):**
+1. **Oracle Integration Coverage (Phase 12.1 — Existing LMS & Notification Behavior ONLY):**
    - Full `spring.jpa.hibernate.ddl-auto=validate` startup against real Oracle schemas initialized from `database/init/01..04*.sql`.
    - `COHORT_REPORT_VIEW` mapped via `@Immutable` `CohortReportView` + `CohortReportRepository` with `:minEnrollments` and NULL-last ordering.
    - Real Oracle `CLOB` handling (verifying no `ORA-22848` on `CourseRepository` / `CourseService` tag filtering).
    - Real Oracle constraints (`CHECK`, `UNIQUE`, `FK`, `NUMBER(12,2)` precision on `submissions`).
-   - Real Oracle `@Version` optimistic locking & rollback verification (Phase 12.2).
+   - Transaction boundaries and rollback verification (e.g. cohort closure rollback leaves DB untouched).
    - Queries whose behavior diverges between H2 and Oracle (NULL ordering, CLOB comparisons, identity sequences).
+   - *(Note: Future `Cohort` `@Version` optimistic locking and the 10-thread last-seat concurrency test belong strictly to **Phase 12.2**, reusing the Oracle Testcontainer infrastructure established in Phase 12.1.)*
 2. **Redis Integration Coverage (`RedisCacheIntegrationTest`):**
    - Real `redis:7-alpine` container: cache miss → DB load → Redis key `courses::{id}` created; cache hit → 0 SQL queries; eviction on update/lesson/publish/archive; TTL verification & expiration test (short test TTL override); behavior when Redis is stopped/unavailable and recovery once Redis restarts.
 3. **Oracle Version Compatibility Policy (CI vs Local 26ai):**
@@ -97,8 +108,8 @@
    - **Atomic Redis Execution:** Execute a single atomic **Redis Lua script** (`INCR key`; if `current == 1` then `EXPIRE key 3600`; return `current`) on key `rate:lesson-ask:{studentId}`. Never use non-atomic `GET`-then-`INCR`.
    - **Threshold Behavior:** Requests 1–10 return `200 OK`; request 11+ returns HTTP `429 Too Many Requests` (`RATE_LIMIT_EXCEEDED`) with remaining window reset info.
    - **Redis Unavailability Policy:** Fail-closed with HTTP `503 SERVICE_UNAVAILABLE` (or explicitly documented bounded in-memory fallback for `test` profile only — **never** silently disable rate limiting in production).
-2. **Instructor AI Feedback Concurrency Limit (`max 5 simultaneous`):**
-   - Service-wide `Semaphore(5)` guarding outbound AI feedback generation calls on virtual threads.
+2. **Instructor AI Feedback Concurrency Limit (`max 5 simultaneous` — Option A: Single-Instance Deployment Constraint):**
+   - **Explicit Concurrency Scope:** A Java `Semaphore(5)` is **process-local**, NOT globally distributed across multiple instances. Because Route LMS deploys as a single-server Docker Compose stack, this blueprint selects **Option A**: the deployment is explicitly constrained to **one `lms-service` instance and one `assistant-service` instance (`replicas: 1`)**, under which process-local `Semaphore(5)` guarantees the global maximum of 5 simultaneous AI calls. *(If the deployment is ever scaled horizontally to >1 instance, this limiter must be replaced with a Redis-backed distributed semaphore with atomic lease TTL and crash recovery.)*
    - Acquire with bounded timeout (e.g., `tryAcquire(10, TimeUnit.SECONDS)`); excess concurrent requests beyond timeout fail predictably with `503 ASSISTANT_BUSY` rather than exhausting threads.
    - **Guaranteed Release:** `semaphore.release()` executes strictly inside a `finally` block covering normal completion, runtime exception, timeout, and thread interruption/cancellation so a single failed call can never leak a permit or block future requests.
    - **Draft-Only Guarantee:** Persist AI output strictly to `submissions.ai_feedback_draft` (`CLOB`). `score`, `final_score`, `feedback`, and `status` (`SUBMITTED`) MUST remain untouched; only the instructor can finalize grades manually via `PUT /api/v1/submissions/{id}/grade`.

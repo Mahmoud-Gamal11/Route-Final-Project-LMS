@@ -38,8 +38,8 @@ CI MUST expand **incrementally** as each service is introduced — never add CI 
 
 | Phase | Services Tested in CI | CI Jobs Added / Updated |
 |---|---|---|
-| **12.1 (Testcontainers)** | `lms-service`, `notification-service` ONLY | Add real Oracle Free + Redis Testcontainers integration test execution to existing `build-lms-service` and `build-notification-service` jobs |
-| **12.2 (Last-Seat)** | `lms-service`, `notification-service` | Existing LMS CI runs the 10-thread concurrency Testcontainers test against real Oracle |
+| **12.1 (Testcontainers)** | `lms-service`, `notification-service` ONLY | Add real Oracle 23ai Free + Redis 7 Testcontainers ITs covering **existing** LMS & Notification behavior (`ddl-auto=validate`, `COHORT_REPORT_VIEW`, CLOBs, constraints, transactions, Redis `courses` cache) — no `@Version` dependency |
+| **12.2 (Last-Seat)** | `lms-service`, `notification-service` | Introduce `Cohort` `@Version` + single retry and run the 10-thread concurrency IT against the Oracle Testcontainer established in 12.1 |
 | **12.3 (Email)** | `lms-service`, `notification-service` | Existing Notification CI runs Spring Mail / SMTP failure-isolation tests |
 | **12.4 (AI Assistant)** | `lms-service`, `notification-service`, **`assistant-service`** | Add `build-assistant-service` job (Maven tests + mocked `ChatClient` + non-root Docker build) |
 | **12.5–12.6 (Auth + Refresh)** | + **`auth-service`** | Add `build-auth-service` job (Maven tests + Oracle `AUTH` Testcontainers + non-root Docker build) |
