@@ -218,10 +218,10 @@ See [docs/PHASE_12_1_TESTCONTAINERS.md](docs/PHASE_12_1_TESTCONTAINERS.md) for O
 - **Completed-Cohort Regrading Guard:** `SubmissionService.gradeSubmission` rejects grading/regrading with HTTP `409 Conflict` (`COHORT_ALREADY_COMPLETED`) after cohort completion.
 - **Safe Production Admin Bootstrap:** `ProdAdminBootstrapRunner` (`@Profile("prod")`) provisions an initial `ADMIN` from `ADMIN_EMAIL` and `ADMIN_PASSWORD` only when both are set, no `ADMIN` exists, and the email is unused (never silently promotes accounts or logs secrets).
 - **Cloud Deployment Guide:** See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the complete Linux (>= 4 GB RAM) deployment runbook. No public Swagger URL is published until live cloud deployment is verified.
-- **N+1 Problem in Course Details & Fix:**
+- **N+1 Problem in Course Details & Single-Query Fix:**
   - *Why it occurred:* `Course.instructor`, `Course.tags`, and `Course.lessons` are `LAZY`, causing 4 queries on naive `findById` mapping (and `1 + N` instructor queries on listing).
-  - *How it was fixed:* `CourseRepository.findByIdWithInstructorAndTags` uses `JOIN FETCH` for instructor and tags, paired with `LessonRepository.findByCourseIdOrderByOrderIndexAsc` (2 constant queries, avoiding Cartesian product). Listing uses `@EntityGraph(attributePaths = "instructor")`.
-  - *Captured SQL (H2 test DB, [docs/evidence/n-plus-1-sql.log](docs/evidence/n-plus-1-sql.log)):*
+  - *How it was fixed:* `Course.lessons` uses `Set<Lesson>` (`LinkedHashSet` with `@OrderBy("orderIndex ASC")`) so `CourseRepository.findByIdWithDetails` (`JOIN FETCH c.instructor LEFT JOIN FETCH c.tags LEFT JOIN FETCH c.lessons`, without SQL `DISTINCT` to avoid Oracle `ORA-22848` on `CLOB` columns) loads the full course graph in **1 SQL SELECT** (verified on real Oracle 23ai Free in `OraclePersistenceAndReportIT` and on H2 in `CourseQueryAndCacheIntegrationTest`). Listing uses `@EntityGraph(attributePaths = "instructor")`.
+  - *Captured SQL (`CourseQueryAndCacheIntegrationTest`, [docs/evidence/n-plus-1-sql.log](docs/evidence/n-plus-1-sql.log)):*
 
   Before (4 statements):
   ```sql
@@ -231,10 +231,9 @@ See [docs/PHASE_12_1_TESTCONTAINERS.md](docs/PHASE_12_1_TESTCONTAINERS.md) for O
   select l1_0.course_id,l1_0.id,l1_0.content,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 where l1_0.course_id=? order by l1_0.order_index
   ```
 
-  After (2 statements — `DISTINCT` was later removed in Phase 11 for Oracle `ORA-22848` CLOB compatibility; Hibernate 6 deduplicates `JOIN FETCH` automatically):
+  After (1 statement — no SQL `DISTINCT` for Oracle `CLOB` compatibility; Hibernate 6 deduplicates root entities in memory):
   ```sql
-  select c1_0.id,c1_0.created_at,c1_0.description,c1_0.instructor_id,i1_0.id,i1_0.created_at,i1_0.email,i1_0.full_name,i1_0.password,i1_0.phone,i1_0.role,c1_0.course_level,c1_0.prerequisite_id,c1_0.status,t1_0.course_id,t1_1.id,t1_1.name,c1_0.title,c1_0.updated_at from courses c1_0 join users i1_0 on i1_0.id=c1_0.instructor_id left join course_tags t1_0 on c1_0.id=t1_0.course_id left join tags t1_1 on t1_1.id=t1_0.tag_id where c1_0.id=?
-  select l1_0.id,l1_0.content,l1_0.course_id,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 join courses c1_0 on c1_0.id=l1_0.course_id where c1_0.id=? order by l1_0.order_index
+  select c1_0.id,c1_0.created_at,c1_0.description,c1_0.instructor_id,i1_0.id,i1_0.created_at,i1_0.email,i1_0.full_name,i1_0.password,i1_0.phone,i1_0.role,l1_0.course_id,l1_0.id,l1_0.content,l1_0.duration_minutes,l1_0.order_index,l1_0.title,c1_0.course_level,c1_0.prerequisite_id,c1_0.status,t1_0.course_id,t1_1.id,t1_1.name,c1_0.title,c1_0.updated_at from courses c1_0 join users i1_0 on i1_0.id=c1_0.instructor_id left join course_tags t1_0 on c1_0.id=t1_0.course_id left join tags t1_1 on t1_1.id=t1_0.tag_id left join lessons l1_0 on c1_0.id=l1_0.course_id where c1_0.id=? order by l1_0.order_index
   ```
 - **Why Course Details are Cached & Not Course Lists:** Course details are read frequently by `id` and evicted cleanly with `@CacheEvict(value = "courses", key = "#id")`. Course listings depend on combinations of `q`, `level`, `tag`, `page`, `size`, and `sort`, making cache key explosion and invalidation complex.
 - **Database-per-Service & What Happens When `notification-service` Is Down:** `lms-service` and `notification-service` own strictly isolated Oracle schemas (`LMS` and `NOTIFY`) with zero cross-schema foreign keys. Outbound notifications (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) run inside `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` via Java's `HttpClient` on virtual threads with a 5-second timeout and `Semaphore(5)` concurrency cap. If `notification-service` is down, slow, or returns an HTTP error, `NotificationClient` logs a `WARN` with the event metadata and returns normally—enrolling, grading, and closing a cohort still commit and succeed without blocking or rolling back.
