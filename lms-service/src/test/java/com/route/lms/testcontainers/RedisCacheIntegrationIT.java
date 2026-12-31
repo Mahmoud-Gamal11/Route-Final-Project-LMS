@@ -108,9 +108,9 @@ class RedisCacheIntegrationIT extends AbstractLmsTestcontainersIT {
         Long ttlSeconds = stringRedisTemplate.getExpire(cacheKey, TimeUnit.SECONDS);
         assertThat(ttlSeconds).isNotNull().isPositive().isLessThanOrEqualTo(600L);
 
-        // Second call must be served from Redis with 0 SQL statements and full record deserialization
+        // Second call to CourseCacheService must be served from Redis with 0 SQL statements and full record deserialization
         stats.clear();
-        CourseDetailsResponse second = courseService.getCourseDetails(courseId, ownerEmail);
+        CourseDetailsResponse second = courseCacheService.getCourseDetails(courseId);
         assertThat(stats.getPrepareStatementCount()).isZero();
         assertThat(second).isEqualTo(first);
         assertThat(second.tags()).containsExactlyInAnyOrder("redis", "spring");
@@ -189,7 +189,7 @@ class RedisCacheIntegrationIT extends AbstractLmsTestcontainersIT {
         assertThat(recovered.title()).isEqualTo("Redis Caching Course");
 
         stats.clear();
-        CourseDetailsResponse cachedAgain = courseService.getCourseDetails(courseId, ownerEmail);
+        CourseDetailsResponse cachedAgain = courseCacheService.getCourseDetails(courseId);
         assertThat(stats.getPrepareStatementCount()).isZero();
         assertThat(cachedAgain).isEqualTo(recovered);
     }

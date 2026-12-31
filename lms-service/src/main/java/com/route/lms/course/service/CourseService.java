@@ -1,5 +1,6 @@
 package com.route.lms.course.service;
 
+import com.route.lms.cohort.entity.CohortStatus;
 import com.route.lms.common.exception.ConflictException;
 import com.route.lms.common.exception.ResourceNotFoundException;
 import com.route.lms.common.response.PagedResponse;
@@ -13,6 +14,8 @@ import com.route.lms.course.entity.CourseLevel;
 import com.route.lms.course.entity.CourseStatus;
 import com.route.lms.course.mapper.CourseMapper;
 import com.route.lms.course.repository.CourseRepository;
+import com.route.lms.enrollment.entity.EnrollmentStatus;
+import com.route.lms.enrollment.repository.EnrollmentRepository;
 import com.route.lms.lesson.dto.CreateLessonRequest;
 import com.route.lms.lesson.dto.LessonResponse;
 import com.route.lms.lesson.entity.Lesson;
@@ -50,11 +53,17 @@ public class CourseService {
 
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 50;
+    private static final Set<EnrollmentStatus> LESSON_CONTENT_ELIGIBLE_STATUSES = Set.of(
+            EnrollmentStatus.ACTIVE,
+            EnrollmentStatus.PASSED,
+            EnrollmentStatus.FAILED
+    );
 
     private final CourseRepository courseRepository;
     private final LessonRepository lessonRepository;
     private final TagRepository tagRepository;
     private final UserRepository userRepository;
+    private final EnrollmentRepository enrollmentRepository;
     private final CourseMapper courseMapper;
     private final CourseCacheService courseCacheService;
 
@@ -202,15 +211,55 @@ public class CourseService {
 
     @Transactional(readOnly = true)
     public CourseDetailsResponse getCourseDetails(Long id, String userEmail) {
+        // Shared cache always stores the full, unredacted CourseDetailsResponse keyed by course ID.
         CourseDetailsResponse details = courseCacheService.getCourseDetails(id);
-        if (details.status() == CourseStatus.PUBLISHED) {
-            return details;
-        }
         User currentUser = loadUserByEmail(userEmail);
-        if (currentUser.getRole() == Role.ADMIN || details.instructorId().equals(currentUser.getId())) {
+
+        boolean isAdminOrOwner = currentUser.getRole() == Role.ADMIN
+                || details.instructorId().equals(currentUser.getId());
+
+        if (details.status() != CourseStatus.PUBLISHED) {
+            if (isAdminOrOwner) {
+                return details;
+            }
+            throw new ResourceNotFoundException("Course not found");
+        }
+
+        if (isAdminOrOwner || hasEligibleEnrollmentForCourse(currentUser, id)) {
             return details;
         }
-        throw new ResourceNotFoundException("Course not found");
+        return redactLessonContent(details);
+    }
+
+    private boolean hasEligibleEnrollmentForCourse(User user, Long courseId) {
+        if (user.getRole() != Role.STUDENT) {
+            return false;
+        }
+        return enrollmentRepository.existsByStudentIdAndCohortCourseIdAndStatusInAndCohortStatusNot(
+                user.getId(),
+                courseId,
+                LESSON_CONTENT_ELIGIBLE_STATUSES,
+                CohortStatus.CANCELLED
+        );
+    }
+
+    private CourseDetailsResponse redactLessonContent(CourseDetailsResponse fullDetails) {
+        List<LessonResponse> redactedLessons = fullDetails.lessons().stream()
+                .map(l -> new LessonResponse(l.id(), l.title(), null, l.orderIndex(), l.durationMinutes()))
+                .toList();
+        return new CourseDetailsResponse(
+                fullDetails.id(),
+                fullDetails.title(),
+                fullDetails.description(),
+                fullDetails.level(),
+                fullDetails.status(),
+                fullDetails.instructorId(),
+                fullDetails.instructorName(),
+                fullDetails.tags(),
+                redactedLessons,
+                fullDetails.createdAt(),
+                fullDetails.updatedAt()
+        );
     }
 
     private Specification<Course> buildPublishedSpecification(String q, CourseLevel level, String tag) {
