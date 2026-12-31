@@ -80,7 +80,7 @@ class UserControllerTest {
     }
 
     @Test
-    void adminCanCreateInstructor() throws Exception {
+    void adminCanCreateInstructorAtAdminUsersEndpoint() throws Exception {
         User admin = createUser("Admin User", "admin@route.com", Role.ADMIN);
         String adminToken = jwtService.generateAccessToken(admin);
 
@@ -91,7 +91,7 @@ class UserControllerTest {
                 "01012345678"
         );
 
-        mockMvc.perform(post("/api/v1/users/instructors")
+        mockMvc.perform(post("/api/v1/admin/users")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
@@ -101,6 +101,22 @@ class UserControllerTest {
                 .andExpect(jsonPath("$.data.email").value("sara@route.com"))
                 .andExpect(jsonPath("$.data.role").value("INSTRUCTOR"))
                 .andExpect(jsonPath("$.data.password").doesNotExist());
+    }
+
+    @Test
+    void unauthenticatedReceives401WhenCreatingInstructor() throws Exception {
+        CreateInstructorRequest request = new CreateInstructorRequest(
+                "Dr. Sara Ali",
+                "sara-unauth@route.com",
+                "Instructor123",
+                "01012345678"
+        );
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
     @Test
@@ -115,7 +131,7 @@ class UserControllerTest {
                 "01012345678"
         );
 
-        mockMvc.perform(post("/api/v1/users/instructors")
+        mockMvc.perform(post("/api/v1/admin/users")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
@@ -135,12 +151,72 @@ class UserControllerTest {
                 "01012345678"
         );
 
-        mockMvc.perform(post("/api/v1/users/instructors")
+        mockMvc.perform(post("/api/v1/admin/users")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + instructorToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void duplicateEmailReturns409WhenCreatingInstructor() throws Exception {
+        User admin = createUser("Admin User", "admin-dup@route.com", Role.ADMIN);
+        createUser("Existing User", "sara-dup@route.com", Role.INSTRUCTOR);
+        String adminToken = jwtService.generateAccessToken(admin);
+
+        CreateInstructorRequest request = new CreateInstructorRequest(
+                "Dr. Sara Ali",
+                "sara-dup@route.com",
+                "Instructor123",
+                "01012345678"
+        );
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_EXISTS"));
+    }
+
+    @Test
+    void invalidRequestReturns400WhenCreatingInstructor() throws Exception {
+        User admin = createUser("Admin User", "admin-bad@route.com", Role.ADMIN);
+        String adminToken = jwtService.generateAccessToken(admin);
+
+        CreateInstructorRequest request = new CreateInstructorRequest(
+                "",
+                "not-an-email",
+                "123",
+                null
+        );
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void legacyInstructorsRouteIsNoLongerExposed() throws Exception {
+        User admin = createUser("Admin User", "admin-old@route.com", Role.ADMIN);
+        String adminToken = jwtService.generateAccessToken(admin);
+
+        CreateInstructorRequest request = new CreateInstructorRequest(
+                "Dr. Old Route",
+                "old-route@route.com",
+                "Instructor123",
+                "01012345678"
+        );
+
+        mockMvc.perform(post("/api/v1/users/instructors")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isNotFound());
     }
 
     private User createUser(String fullName, String email, Role role) {
