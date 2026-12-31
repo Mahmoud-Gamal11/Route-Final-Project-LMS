@@ -95,11 +95,17 @@ class OracleNotificationIT {
         String currentUser = jdbcTemplate.queryForObject("SELECT USER FROM DUAL", String.class);
         assertThat(currentUser).isEqualToIgnoringCase("NOTIFY");
 
-        Integer notificationsTableCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM USER_TABLES WHERE TABLE_NAME = 'NOTIFICATIONS'",
-                Integer.class
+        java.util.List<String> notifyTables = jdbcTemplate.queryForList(
+                "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME",
+                String.class
         );
-        assertThat(notificationsTableCount).isEqualTo(1);
+        assertThat(notifyTables).containsExactly("NOTIFICATIONS");
+
+        java.util.List<String> notifyViews = jdbcTemplate.queryForList(
+                "SELECT VIEW_NAME FROM USER_VIEWS ORDER BY VIEW_NAME",
+                String.class
+        );
+        assertThat(notifyViews).isEmpty();
 
         // Strict isolation: no LMS tables exist in NOTIFY schema and no FKs exist on NOTIFICATIONS
         Integer foreignKeyCount = jdbcTemplate.queryForObject(
