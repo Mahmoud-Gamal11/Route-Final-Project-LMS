@@ -95,6 +95,7 @@ class OraclePersistenceAndReportIT extends AbstractLmsTestcontainersIT {
         String largeDescription = "Oracle CLOB description ".repeat(300); // > 6 KB (exceeds VARCHAR2(4000))
         String largeLessonContent = "Oracle CLOB lesson content ".repeat(300);
         String largeSubmissionContent = "Student CLOB answer ".repeat(300);
+        String largeSubmissionFeedback = "Detailed Oracle CLOB feedback ".repeat(250); // 7.5 KB (exceeds VARCHAR2(4000))
 
         Course course = saveCourse("Oracle Persistence Course", largeDescription, CourseLevel.ADVANCED, CourseStatus.PUBLISHED, instructor, Set.of());
         Lesson lesson = new Lesson();
@@ -126,7 +127,7 @@ class OraclePersistenceAndReportIT extends AbstractLmsTestcontainersIT {
         submission.setLate(true);
         submission.setScore(new BigDecimal("9876543210.50"));
         submission.setFinalScore(new BigDecimal("8888888889.45"));
-        submission.setFeedback("Detailed CLOB feedback ".repeat(250));
+        submission.setFeedback(largeSubmissionFeedback);
         submission.setStatus(SubmissionStatus.GRADED);
         submission = submissionRepository.saveAndFlush(submission);
 
@@ -149,6 +150,7 @@ class OraclePersistenceAndReportIT extends AbstractLmsTestcontainersIT {
 
         Submission reloadedSubmission = submissionRepository.findById(submission.getId()).orElseThrow();
         assertThat(reloadedSubmission.getContent()).isEqualTo(largeSubmissionContent);
+        assertThat(reloadedSubmission.getFeedback()).isEqualTo(largeSubmissionFeedback);
         assertThat(reloadedSubmission.getLate()).isTrue();
         assertThat(reloadedSubmission.getScore()).isEqualByComparingTo("9876543210.50");
         assertThat(reloadedSubmission.getFinalScore()).isEqualByComparingTo("8888888889.45");
