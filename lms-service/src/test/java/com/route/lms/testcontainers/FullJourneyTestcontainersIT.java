@@ -172,7 +172,14 @@ class FullJourneyTestcontainersIT extends AbstractLmsTestcontainersIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.lessons[0].content").value("Protected lesson content for enrolled students only."));
 
-        // 6. Student completes lesson
+        // 6. Admin starts cohort (OPEN -> IN_PROGRESS), then student completes lesson
+        mockMvc.perform(patch("/api/v1/admin/cohorts/{id}/status", cohortId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("status", "IN_PROGRESS"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"));
+
         mockMvc.perform(post("/api/v1/enrollments/{id}/lessons/{lessonId}/complete", enrollmentId, lessonId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken))
                 .andExpect(status().isOk())
@@ -213,14 +220,7 @@ class FullJourneyTestcontainersIT extends AbstractLmsTestcontainersIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.finalScore").value(92.5));
 
-        // 8. Admin transitions cohort OPEN -> IN_PROGRESS, then closes cohort -> PASSED + Certificate issued
-        mockMvc.perform(patch("/api/v1/admin/cohorts/{id}/status", cohortId)
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("status", "IN_PROGRESS"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"));
-
+        // 8. Admin closes cohort -> PASSED + Certificate issued
         mockMvc.perform(post("/api/v1/admin/cohorts/{id}/close", cohortId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())
