@@ -183,7 +183,9 @@ class FullJourneyTestcontainersIT extends AbstractLmsTestcontainersIT {
         mockMvc.perform(post("/api/v1/enrollments/{id}/lessons/{lessonId}/complete", enrollmentId, lessonId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.progressPercent").value(100.0));
+                .andExpect(jsonPath("$.data.enrollmentId").value(enrollmentId))
+                .andExpect(jsonPath("$.data.lessonId").value(lessonId))
+                .andExpect(jsonPath("$.data.completedAt").exists());
 
         // 7. Instructor creates assignment, student submits, instructor grades
         MvcResult assignmentRes = mockMvc.perform(post("/api/v1/cohorts/{id}/assignments", cohortId)
