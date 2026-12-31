@@ -213,7 +213,14 @@ class FullJourneyTestcontainersIT extends AbstractLmsTestcontainersIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.finalScore").value(92.5));
 
-        // 8. Admin closes cohort -> PASSED + Certificate issued
+        // 8. Admin transitions cohort OPEN -> IN_PROGRESS, then closes cohort -> PASSED + Certificate issued
+        mockMvc.perform(patch("/api/v1/admin/cohorts/{id}/status", cohortId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("status", "IN_PROGRESS"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"));
+
         mockMvc.perform(post("/api/v1/admin/cohorts/{id}/close", cohortId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())
