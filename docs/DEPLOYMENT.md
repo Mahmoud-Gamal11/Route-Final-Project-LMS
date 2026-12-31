@@ -94,13 +94,14 @@ ADMIN_EMAIL=admin@<your-domain>
 ADMIN_PASSWORD=<strong-initial-admin-password>
 ```
 
-> **Oracle Init Script Password Alignment Note:** On a brand-new Oracle volume, `database/init/01-create-users.sql` creates `lms` and `notify` with the development credentials. For production, immediately rotate both Oracle user passwords after initial database startup (or before starting app containers) so they match `LMS_DB_PASSWORD` and `NOTIFY_DB_PASSWORD` in `.env`:
+> **Oracle Init Script Password Alignment Note:** On a brand-new Oracle volume, `database/init/01-create-users.sql` creates `lms` and `notify` with the development credentials. For production, load `.env` into your shell first and immediately rotate both Oracle user passwords after initial database startup (before starting app containers) so they match `LMS_DB_PASSWORD` and `NOTIFY_DB_PASSWORD` in `.env`:
 > ```bash
+> set -a; . ./.env; set +a
 > docker compose up -d oracle-db
 > # Wait until healthy, then rotate passwords inside FREEPDB1:
-> docker compose exec oracle-db sqlplus -s sys/"$ORACLE_SYS_PASSWORD"@//localhost:1521/FREEPDB1 as sysdba <<'EOF'
-> ALTER USER lms IDENTIFIED BY "<strong-lms-password>";
-> ALTER USER notify IDENTIFIED BY "<strong-notify-password>";
+> docker compose exec -T oracle-db sqlplus -s "sys/${ORACLE_SYS_PASSWORD}@//localhost:1521/FREEPDB1" as sysdba <<EOF
+> ALTER USER lms IDENTIFIED BY "${LMS_DB_PASSWORD}";
+> ALTER USER notify IDENTIFIED BY "${NOTIFY_DB_PASSWORD}";
 > EXIT;
 > EOF
 > ```
@@ -124,29 +125,33 @@ docker compose logs -f lms-service notification-service
 
 ## 6. Verification Checklist
 
-1. **Container Health:** `oracle-db` and `redis` show `healthy`; `lms-service` and `notification-service` show `Up` with `restart: on-failure`.
-2. **Database Schemas:**
+1. **Load `.env` into your shell** before running verification commands that reference environment variables:
    ```bash
-   docker compose exec oracle-db sqlplus -s lms/"$LMS_DB_PASSWORD"@//localhost:1521/FREEPDB1 <<< "SELECT table_name FROM user_tables ORDER BY table_name;"
-   docker compose exec oracle-db sqlplus -s notify/"$NOTIFY_DB_PASSWORD"@//localhost:1521/FREEPDB1 <<< "SELECT table_name FROM user_tables ORDER BY table_name;"
+   set -a; . ./.env; set +a
    ```
-3. **Public Swagger UI & OpenAPI:**
+2. **Container Health:** `oracle-db` and `redis` show `healthy`; `lms-service` and `notification-service` show `Up` with `restart: on-failure`.
+3. **Database Schemas:**
+   ```bash
+   docker compose exec -T oracle-db sqlplus -s "lms/${LMS_DB_PASSWORD}@//localhost:1521/FREEPDB1" <<< "SELECT table_name FROM user_tables ORDER BY table_name;"
+   docker compose exec -T oracle-db sqlplus -s "notify/${NOTIFY_DB_PASSWORD}@//localhost:1521/FREEPDB1" <<< "SELECT table_name FROM user_tables ORDER BY table_name;"
+   ```
+4. **Public Swagger UI & OpenAPI:**
    - `curl -fsS http://<SERVER_HOST>:8080/v3/api-docs | head -c 200`
    - Open `http://<SERVER_HOST>:8080/swagger-ui/index.html` and `http://<SERVER_HOST>:8081/swagger-ui/index.html`
-4. **Authenticated API Smoke Test:**
+5. **Authenticated API Smoke Test:**
    ```bash
    # Verify protected endpoint rejects unauthenticated requests (401):
    curl -i http://<SERVER_HOST>:8080/api/v1/courses
 
-   # Login as bootstrapped ADMIN:
+   # Login as bootstrapped ADMIN (requires .env loaded via `set -a; . ./.env; set +a`):
    TOKEN=$(curl -fsS -X POST http://<SERVER_HOST>:8080/api/v1/auth/login \
      -H "Content-Type: application/json" \
-     -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" | jq -r '.data.accessToken')
+     -d "{\"email\":\"${ADMIN_EMAIL}\",\"password\":\"${ADMIN_PASSWORD}\"}" | jq -r '.data.accessToken')
 
    # Verify authenticated endpoint succeeds (200):
    curl -fsS http://<SERVER_HOST>:8080/api/v1/users/me -H "Authorization: Bearer $TOKEN"
    ```
-5. **Post-Bootstrap Cleanup:** After confirming the initial ADMIN can log in, you may clear `ADMIN_PASSWORD=` from `.env` (restarts are already idempotent and skip bootstrap when an ADMIN exists).
+6. **Post-Bootstrap Cleanup:** After confirming the initial ADMIN can log in, you may clear `ADMIN_PASSWORD=` from `.env` (restarts are already idempotent and skip bootstrap when an ADMIN exists).
 
 ---
 
