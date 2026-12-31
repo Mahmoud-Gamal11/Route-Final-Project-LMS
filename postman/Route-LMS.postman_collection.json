@@ -140,7 +140,7 @@
               "mode": "raw",
               "raw": "{\n  \"fullName\": \"Dr. Mona Ali\",\n  \"email\": \"mona.ali@route.com\",\n  \"password\": \"Instructor123\",\n  \"phone\": \"01012345678\"\n}"
             },
-            "url": "{{lmsBaseUrl}}/api/v1/users/instructors",
+            "url": "{{lmsBaseUrl}}/api/v1/admin/users",
             "description": "ADMIN only. Creates an INSTRUCTOR account. Expected: 201 Created, 400 Validation Error, 403 Forbidden, 409 Conflict."
           }
         }
