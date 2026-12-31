@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.HashSet;
@@ -43,6 +44,7 @@ class RedisCacheIntegrationIT extends AbstractLmsTestcontainersIT {
     @Autowired private CourseCacheService courseCacheService;
     @Autowired private StringRedisTemplate stringRedisTemplate;
     @Autowired private EntityManagerFactory emf;
+    @Autowired private TransactionTemplate transactionTemplate;
 
     private Statistics stats;
     private Long courseId;
@@ -146,6 +148,26 @@ class RedisCacheIntegrationIT extends AbstractLmsTestcontainersIT {
         // Archive evicts
         courseService.archiveCourse(courseId, ownerEmail);
         assertThat(stringRedisTemplate.hasKey(cacheKey)).isFalse();
+    }
+
+    @Test
+    void rolledBackTransactionDoesNotEvictValidCachedDataInRedis() {
+        courseService.getCourseDetails(courseId, ownerEmail);
+        assertThat(stringRedisTemplate.hasKey(cacheKey)).isTrue();
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            courseService.updateCourse(
+                    courseId,
+                    new UpdateCourseRequest("Rolled Back Title", "Desc", CourseLevel.ADVANCED, List.of("redis")),
+                    ownerEmail
+            );
+            throw new IllegalStateException("Force rollback after cache evict call");
+        })).isInstanceOf(IllegalStateException.class);
+
+        // Transaction-aware RedisCacheManager must NOT have evicted the key on rollback
+        assertThat(stringRedisTemplate.hasKey(cacheKey)).isTrue();
+        CourseDetailsResponse stillOriginal = courseCacheService.getCourseDetails(courseId);
+        assertThat(stillOriginal.title()).isEqualTo("Redis Caching Course");
     }
 
     @Test
