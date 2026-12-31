@@ -87,7 +87,8 @@ CREATE TABLE enrollments (
     CONSTRAINT fk_enrollments_student FOREIGN KEY (student_id) REFERENCES users (id),
     CONSTRAINT fk_enrollments_cohort FOREIGN KEY (cohort_id) REFERENCES cohorts (id),
     CONSTRAINT uq_enrollments_student_cohort UNIQUE (student_id, cohort_id),
-    CONSTRAINT chk_enrollments_status CHECK (status IN ('ACTIVE', 'WITHDRAWN', 'PASSED', 'FAILED'))
+    CONSTRAINT chk_enrollments_status CHECK (status IN ('ACTIVE', 'WITHDRAWN', 'PASSED', 'FAILED')),
+    CONSTRAINT chk_enrollments_final_grade CHECK (final_grade IS NULL OR final_grade BETWEEN 0 AND 100)
 );
 
 CREATE INDEX idx_enrollments_cohort_status ON enrollments (cohort_id, status);
@@ -123,7 +124,7 @@ CREATE TABLE submissions (
     student_id     NUMBER(19)   NOT NULL,
     content        CLOB         NOT NULL,
     submitted_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    is_late        NUMBER(1)    DEFAULT 0 NOT NULL,
+    is_late        BOOLEAN      DEFAULT FALSE NOT NULL,
     score          NUMBER(12,2),
     final_score    NUMBER(12,2),
     feedback       CLOB,
@@ -131,7 +132,8 @@ CREATE TABLE submissions (
     CONSTRAINT fk_submissions_assignment FOREIGN KEY (assignment_id) REFERENCES assignments (id) ON DELETE CASCADE,
     CONSTRAINT fk_submissions_student FOREIGN KEY (student_id) REFERENCES users (id),
     CONSTRAINT uq_submissions_assign_student UNIQUE (assignment_id, student_id),
-    CONSTRAINT chk_submissions_is_late CHECK (is_late IN (0, 1)),
+    CONSTRAINT chk_submissions_score CHECK (score IS NULL OR score >= 0),
+    CONSTRAINT chk_submissions_final_score CHECK (final_score IS NULL OR final_score >= 0),
     CONSTRAINT chk_submissions_status CHECK (status IN ('SUBMITTED', 'GRADED'))
 );
 
@@ -143,5 +145,6 @@ CREATE TABLE certificates (
     issued_at          TIMESTAMP    DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT fk_certificates_enrollment FOREIGN KEY (enrollment_id) REFERENCES enrollments (id),
     CONSTRAINT uq_certificates_enrollment UNIQUE (enrollment_id),
-    CONSTRAINT uq_certificates_code UNIQUE (verification_code)
+    CONSTRAINT uq_certificates_code UNIQUE (verification_code),
+    CONSTRAINT chk_certificates_final_grade CHECK (final_grade BETWEEN 0 AND 100)
 );

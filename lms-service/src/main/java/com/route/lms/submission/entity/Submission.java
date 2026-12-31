@@ -6,6 +6,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -40,7 +42,7 @@ public class Submission {
     @Column(name = "submitted_at", nullable = false, updatable = false)
     private LocalDateTime submittedAt;
 
-    @Convert(converter = org.hibernate.type.NumericBooleanConverter.class)
+    @JdbcTypeCode(SqlTypes.BOOLEAN)
     @Column(name = "is_late", nullable = false)
     private Boolean late = false;
 
