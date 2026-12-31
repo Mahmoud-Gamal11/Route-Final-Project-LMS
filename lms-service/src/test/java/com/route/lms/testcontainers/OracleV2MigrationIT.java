@@ -93,15 +93,14 @@ class OracleV2MigrationIT {
             try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(RouteLmsApplication.class)
                     .web(WebApplicationType.NONE)
                     .profiles("testcontainers")
-                    .properties(
-                            "spring.datasource.url=" + oracle.getJdbcUrl(),
-                            "spring.datasource.username=lms",
-                            "spring.datasource.password=ChangeMeLmsPassword123",
-                            "spring.datasource.driver-class-name=oracle.jdbc.OracleDriver",
-                            "spring.jpa.hibernate.ddl-auto=validate",
-                            "spring.cache.type=simple"
-                    )
-                    .run()) {
+                    .run(
+                            "--spring.datasource.url=" + oracle.getJdbcUrl(),
+                            "--spring.datasource.username=lms",
+                            "--spring.datasource.password=ChangeMeLmsPassword123",
+                            "--spring.datasource.driver-class-name=oracle.jdbc.OracleDriver",
+                            "--spring.jpa.hibernate.ddl-auto=validate",
+                            "--spring.cache.type=simple"
+                    )) {
 
                 SubmissionRepository submissionRepo = ctx.getBean(SubmissionRepository.class);
                 JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);

@@ -79,14 +79,13 @@ class OracleNotifyV2MigrationIT {
             try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(NotificationApplication.class)
                     .web(WebApplicationType.NONE)
                     .profiles("testcontainers")
-                    .properties(
-                            "spring.datasource.url=" + oracle.getJdbcUrl(),
-                            "spring.datasource.username=notify",
-                            "spring.datasource.password=ChangeMeNotifyPassword123",
-                            "spring.datasource.driver-class-name=oracle.jdbc.OracleDriver",
-                            "spring.jpa.hibernate.ddl-auto=validate"
-                    )
-                    .run()) {
+                    .run(
+                            "--spring.datasource.url=" + oracle.getJdbcUrl(),
+                            "--spring.datasource.username=notify",
+                            "--spring.datasource.password=ChangeMeNotifyPassword123",
+                            "--spring.datasource.driver-class-name=oracle.jdbc.OracleDriver",
+                            "--spring.jpa.hibernate.ddl-auto=validate"
+                    )) {
 
                 NotificationRepository repo = ctx.getBean(NotificationRepository.class);
                 JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
