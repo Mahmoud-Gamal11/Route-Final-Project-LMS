@@ -117,16 +117,15 @@ class CourseQueryAndCacheIntegrationTest {
     }
 
     @Test
-    void optimizedDetailsLoadingUsesFetchJoinWithoutCartesianProduct() {
-        long count = countStatements("OPTIMIZED course details", () -> {
-            Course c = courseRepository.findByIdWithInstructorAndTags(courseId).orElseThrow();
-            List<Lesson> lessons = lessonRepository.findByCourseIdOrderByOrderIndexAsc(courseId);
+    void optimizedDetailsLoadingUsesSingleQueryWithoutDuplicates() {
+        long count = countStatements("OPTIMIZED single-query course details", () -> {
+            Course c = courseRepository.findByIdWithDetails(courseId).orElseThrow();
             c.getInstructor().getFullName();
-            c.getTags().forEach(Tag::getName);
-            assertThat(lessons).extracting(Lesson::getOrderIndex).containsExactly(1, 2, 3);
+            assertThat(c.getTags()).hasSize(3);
+            assertThat(c.getLessons()).hasSize(3);
+            assertThat(c.getLessons()).extracting(Lesson::getOrderIndex).containsExactly(1, 2, 3);
         });
-        // 1 fetch-join (course + instructor + tags) + 1 for ordered lessons.
-        assertThat(count).isEqualTo(2);
+        assertThat(count).isEqualTo(1);
     }
 
     @Test
