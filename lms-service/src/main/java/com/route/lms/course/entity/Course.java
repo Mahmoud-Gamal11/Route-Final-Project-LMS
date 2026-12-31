@@ -12,6 +12,7 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -66,7 +67,7 @@ public class Course {
 
     @OneToMany(mappedBy = "course", fetch = FetchType.LAZY, cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("orderIndex ASC")
-    private List<Lesson> lessons = new ArrayList<>();
+    private Set<Lesson> lessons = new LinkedHashSet<>();
 
     @OneToMany(mappedBy = "course", fetch = FetchType.LAZY)
     private List<Cohort> cohorts = new ArrayList<>();

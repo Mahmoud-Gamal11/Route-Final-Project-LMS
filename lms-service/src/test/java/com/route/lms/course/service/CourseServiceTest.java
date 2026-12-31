@@ -9,6 +9,7 @@ import com.route.lms.course.entity.CourseLevel;
 import com.route.lms.course.entity.CourseStatus;
 import com.route.lms.course.mapper.CourseMapper;
 import com.route.lms.course.repository.CourseRepository;
+import com.route.lms.enrollment.repository.EnrollmentRepository;
 import com.route.lms.lesson.dto.CreateLessonRequest;
 import com.route.lms.lesson.dto.LessonResponse;
 import com.route.lms.lesson.entity.Lesson;
@@ -42,6 +43,7 @@ class CourseServiceTest {
     @Mock private LessonRepository lessonRepository;
     @Mock private TagRepository tagRepository;
     @Mock private UserRepository userRepository;
+    @Mock private EnrollmentRepository enrollmentRepository;
     @Mock private CourseCacheService courseCacheService;
 
     private CourseService service;
@@ -52,7 +54,7 @@ class CourseServiceTest {
     @BeforeEach
     void setUp() {
         service = new CourseService(courseRepository, lessonRepository, tagRepository,
-                userRepository, new CourseMapper(), courseCacheService);
+                userRepository, enrollmentRepository, new CourseMapper(), courseCacheService);
         owner = user(1L, "owner@route.com", Role.INSTRUCTOR);
         otherInstructor = user(2L, "other@route.com", Role.INSTRUCTOR);
         admin = user(3L, "admin@route.com", Role.ADMIN);

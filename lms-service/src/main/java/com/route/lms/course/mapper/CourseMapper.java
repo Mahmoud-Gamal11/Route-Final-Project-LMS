@@ -41,8 +41,9 @@ public class CourseMapper {
         );
     }
 
-    public CourseDetailsResponse toDetailsResponse(Course course, List<Lesson> orderedLessons) {
-        List<LessonResponse> lessonResponses = orderedLessons.stream()
+    public CourseDetailsResponse toDetailsResponse(Course course, java.util.Collection<Lesson> lessons) {
+        List<LessonResponse> lessonResponses = lessons.stream()
+                .sorted(java.util.Comparator.comparing(Lesson::getOrderIndex))
                 .map(this::toLessonResponse)
                 .toList();
 

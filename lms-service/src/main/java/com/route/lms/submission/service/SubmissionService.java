@@ -2,6 +2,7 @@ package com.route.lms.submission.service;
 
 import com.route.lms.assignment.entity.Assignment;
 import com.route.lms.assignment.repository.AssignmentRepository;
+import com.route.lms.cohort.entity.CohortStatus;
 import com.route.lms.common.exception.BusinessRuleException;
 import com.route.lms.common.exception.ConflictException;
 import com.route.lms.common.exception.ResourceNotFoundException;
@@ -139,6 +140,15 @@ public class SubmissionService {
         User courseInstructor = resolveCourseInstructor(submission);
         if (courseInstructor == null || !courseInstructor.getId().equals(currentUser.getId())) {
             throw new AccessDeniedException("Only the owning course instructor can grade this submission");
+        }
+
+        if (submission.getAssignment() != null
+                && submission.getAssignment().getCohort() != null
+                && submission.getAssignment().getCohort().getStatus() == CohortStatus.COMPLETED) {
+            throw new ConflictException(
+                    "COHORT_ALREADY_COMPLETED",
+                    "Submissions cannot be graded or regraded after the cohort is completed"
+            );
         }
 
         if (request == null || request.score() == null || request.score().compareTo(BigDecimal.ZERO) < 0) {

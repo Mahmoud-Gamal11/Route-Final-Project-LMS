@@ -13,10 +13,9 @@ CREATE TABLE notifications (
     type        VARCHAR2(40)  NOT NULL,
     title       VARCHAR2(200) NOT NULL,
     message     VARCHAR2(500) NOT NULL,
-    is_read     NUMBER(1)     DEFAULT 0 NOT NULL,
+    is_read     BOOLEAN       DEFAULT FALSE NOT NULL,
     created_at  TIMESTAMP     DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT chk_notifications_type CHECK (type IN ('ENROLLMENT_CONFIRMED', 'SUBMISSION_GRADED', 'CERTIFICATE_ISSUED')),
-    CONSTRAINT chk_notifications_is_read CHECK (is_read IN (0, 1))
+    CONSTRAINT chk_notifications_type CHECK (type IN ('ENROLLMENT_CONFIRMED', 'SUBMISSION_GRADED', 'CERTIFICATE_ISSUED'))
 );
 
 CREATE INDEX idx_notifications_user_read ON notifications (user_id, is_read, created_at DESC);

@@ -51,7 +51,7 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - `POST /api/v1/auth/register` (public): Validates input (`@EgyptianMobile`, password complexity), hashes password with BCrypt, enforces `Role.STUDENT`, returns HTTP `201`, and rejects duplicate emails with HTTP `409`.
 - `POST /api/v1/auth/login` (public): Authenticates via `AuthenticationManager` / `CustomUserDetailsService`, enforces `LoginAttemptService` lockout, returns a 60-minute signed JWT (`app.security.jwt.access-expiration-ms=3600000`), and returns identical `401` messages for unknown email or invalid password.
 - `GET /api/v1/users/me` (authenticated): Reads principal from `SecurityContext` and returns `UserResponse` without password.
-- `POST /api/v1/users/instructors` (`@PreAuthorize("hasRole('ADMIN')")`): Creates an `INSTRUCTOR` account with BCrypt-hashed password and returns HTTP `201`.
+- `POST /api/v1/admin/users` (`@PreAuthorize("hasRole('ADMIN')")`, moved from legacy `/api/v1/users/instructors` during the Assignment Compliance Pass): Creates an `INSTRUCTOR` account with BCrypt-hashed password and returns HTTP `201`.
 
 ### 3.3 JWT Filter & Error Handling
 - `JwtAuthenticationFilter` trims Bearer tokens and catches `JwtException`, `UsernameNotFoundException`, and `IllegalArgumentException` so invalid/expired/malformed tokens clear the `SecurityContext` and delegate to `RestAuthenticationEntryPoint` (`401`) instead of throwing unhandled exceptions.
@@ -93,7 +93,7 @@ This document records technical decisions, Oracle compatibility adjustments, and
 
 - **Dockerfiles:** Updated `lms-service/Dockerfile` and `notification-service/Dockerfile` runtime stages to run as non-root user `app` (`addgroup -S app && adduser -S app -G app`, `USER app`).
 - **GitHub Actions CI:** Updated `.github/workflows/ci.yml` to build both `route-lms-service:ci` and `route-notification-service:ci` Docker images in addition to `mvn clean test -B`.
-- **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/PRE_PHASE_8_AUDIT.md`, `docs/PRE_PHASE_8_COMPLETION_REPORT.md`, and `docs/PHASE_8_READINESS.md`, and created a 7-folder Postman collection + environment under `postman/`.
+- **Documentation & Postman:** Reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md`, added `docs/internal/PRE_PHASE_8_AUDIT.md`, `docs/internal/PRE_PHASE_8_COMPLETION_REPORT.md`, and `docs/internal/PHASE_8_READINESS.md`, and created a 7-folder Postman collection + environment under `postman/`.
 - **AOP Cross-Cutting Logging:** Implemented `SlowServiceMethodAspect` (`> 500 ms` threshold) with unit tests (`SlowServiceMethodAspectTest`).
 
 ---
@@ -176,7 +176,7 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **Public Verification (`GET /api/v1/certificates/verify/{code}`):** Public endpoint returning `studentName`, `courseTitle`, `finalGrade`, and `issuedAt` via N+1-free `@EntityGraph` query (`404 CERTIFICATE_NOT_FOUND` if unknown).
 - **Java-Sorted Leaderboard (`GET /api/v1/cohorts/{id}/leaderboard`):** Accessible only to cohort students and the owning course instructor (`403` otherwise, `404` missing cohort). Top 10 students sorted strictly in Java with `Comparator` (`finalGrade` desc, `fullName` asc — zero SQL `ORDER BY`).
 - **Notification Integration:** `CertificateIssuedListener` (`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, no `fallbackExecution`) dispatches `CERTIFICATE_ISSUED` via `NotificationClient.sendCertificateIssuedAsync`, reusing the existing 5s `HttpClient`, virtual-thread executor, `Semaphore(5)`, and `X-Internal-Key` contract already handled by `notification-service`.
-- **Verification:** `lms-service`: **273/273** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`). `GradeCalculator.java` untouched. See `docs/PHASE_9_IMPLEMENTATION_REPORT.md`.
+- **Verification:** `lms-service`: **273/273** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`). `GradeCalculator.java` untouched. See `docs/internal/PHASE_9_IMPLEMENTATION_REPORT.md`.
 
 ---
 
@@ -196,7 +196,7 @@ This document records technical decisions, Oracle compatibility adjustments, and
 - **Mandatory Gap Fix (`EnrollmentConfirmed` Notification Dispatch):** Added `NotificationClient.sendEnrollmentConfirmedAsync(EnrollmentConfirmed)` and wired `EnrollmentConfirmedListener` (`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, no `fallbackExecution`, failure-isolated) so all 3 mandatory notification events (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) dispatch asynchronously after commit.
 - **Full-Journey Integration Test:** Added `FullJourneyIntegrationTest` (`@SpringBootTest`, `@AutoConfigureMockMvc`, H2 `cohort_report_view`) verifying the complete end-to-end business workflow from `POST /api/v1/auth/register` through `GET /api/v1/admin/reports/cohorts?minEnrollments=1`, plus explicit proof that enrollment commits even when `NotificationClient` fails.
 - **Runtime Verification:** Verified live Oracle 26ai Free (`23.26.3.0.0`, 11 LMS tables + `COHORT_REPORT_VIEW` + `NOTIFY.NOTIFICATIONS` + live Phase 10 JDBC SQL), live Redis 7 container (`PING`/`SET`/`TTL 600`/`DEL`), and `docker compose config` (exit 0).
-- **Submission Artifacts:** Generated `docs/erd.png`, reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md` with all 20 delivery items, and added `docs/PHASE_11_REQUIREMENTS_AUDIT.md`, `docs/PHASE_11_DATABASE_RUNTIME_REPORT.md`, `docs/PHASE_11_REDIS_VERIFICATION.md`, and `docs/PHASE_11_DOCKER_DEPLOYMENT_REPORT.md`.
+- **Submission Artifacts:** Generated `docs/erd.png`, reconciled `PROJECT_REQUIREMENTS.md`, updated `README.md` with all 20 delivery items, and added `docs/internal/PHASE_11_REQUIREMENTS_AUDIT.md`, `docs/internal/PHASE_11_DATABASE_RUNTIME_REPORT.md`, `docs/internal/PHASE_11_REDIS_VERIFICATION.md`, and `docs/internal/PHASE_11_DOCKER_DEPLOYMENT_REPORT.md`.
 - **Verification:** `lms-service`: **293/293** tests (`mvn clean test -B` + `mvn package -DskipTests -B`); `notification-service`: **9/9** tests (`mvn clean test -B` + `mvn package -DskipTests -B`).
 
 ---

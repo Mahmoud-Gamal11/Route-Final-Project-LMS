@@ -42,3 +42,44 @@ jobs:
         run: mvn failsafe:integration-test failsafe:verify -B
       - name: Build notification-service Docker image
         run: docker build -t route-notification-service:ci ./notification-service
+
+  verify-docker-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify docker-compose config without .env file
+        run: |
+          test ! -f .env
+          docker compose config --quiet
+      - name: Start full stack via Docker Compose without .env
+        run: docker compose up -d --build
+      - name: Wait for services and verify schemas, APIs, and restart policies
+        run: |
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:8080/v3/api-docs >/dev/null 2>&1 && curl -fsS http://localhost:8081/v3/api-docs >/dev/null 2>&1; then
+              echo "Both LMS and Notification APIs are responding!"
+              break
+            fi
+            sleep 5
+          done
+          curl -fsS http://localhost:8080/v3/api-docs | grep -q '"openapi"'
+          curl -fsS http://localhost:8081/v3/api-docs | grep -q '"openapi"'
+          # Verify unauthenticated business endpoint still enforces JWT (401)
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/v1/courses)
+          echo "Unauthenticated /api/v1/courses HTTP status: $STATUS"
+          test "$STATUS" = "401"
+          # Verify Oracle LMS and NOTIFY schemas initialized using DEPLOYMENT.md .env + exec -T syntax
+          cp .env.example /tmp/route-lms-ci.env
+          set -a; . /tmp/route-lms-ci.env; set +a
+          docker compose exec -T oracle-db sqlplus -s "lms/${LMS_DB_PASSWORD}@//localhost:1521/FREEPDB1" <<< "SELECT COUNT(*) FROM user_tables;" | grep -q "11"
+          docker compose exec -T oracle-db sqlplus -s "notify/${NOTIFY_DB_PASSWORD}@//localhost:1521/FREEPDB1" <<< "SELECT COUNT(*) FROM user_tables;" | grep -q "1"
+          docker compose exec -T oracle-db sqlplus -s "sys/${ORACLE_SYS_PASSWORD}@//localhost:1521/FREEPDB1" as sysdba <<< "SELECT SYS_CONTEXT('USERENV', 'CON_NAME') FROM DUAL;" | grep -q "FREEPDB1"
+          rm -f /tmp/route-lms-ci.env
+          # Verify restart policies
+          test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' route-lms-service)" = "on-failure"
+          test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' route-notification-service)" = "on-failure"
+      - name: Tear down Compose stack
+        if: always()
+        run: |
+          docker compose ps
+          docker compose down -v

@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -32,7 +34,7 @@ public class Notification {
     @Column(name = "message", nullable = false, length = 500)
     private String message;
 
-    @Convert(converter = org.hibernate.type.NumericBooleanConverter.class)
+    @JdbcTypeCode(SqlTypes.BOOLEAN)
     @Column(name = "is_read", nullable = false)
     private Boolean read = false;
 

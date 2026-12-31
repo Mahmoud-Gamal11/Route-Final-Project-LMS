@@ -27,10 +27,9 @@ public class CourseCacheService {
     @Cacheable(value = CacheConfig.COURSES_CACHE, key = "#id")
     @Transactional(readOnly = true)
     public CourseDetailsResponse getCourseDetails(Long id) {
-        Course course = courseRepository.findByIdWithInstructorAndTags(id)
+        Course course = courseRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Course not found"));
-        List<Lesson> lessons = lessonRepository.findByCourseIdOrderByOrderIndexAsc(id);
-        return courseMapper.toDetailsResponse(course, lessons);
+        return courseMapper.toDetailsResponse(course, course.getLessons());
     }
 
     @CacheEvict(value = CacheConfig.COURSES_CACHE, key = "#id")

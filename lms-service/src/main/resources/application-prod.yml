@@ -12,10 +12,16 @@ app:
       secret: ${JWT_SECRET}
   notification:
     internal-api-key: ${INTERNAL_API_KEY}
+  bootstrap:
+    admin:
+      email: ${ADMIN_EMAIL:}
+      password: ${ADMIN_PASSWORD:}
 
 springdoc:
   swagger-ui:
-    enabled: false
+    enabled: true
+  api-docs:
+    enabled: true
 
 logging:
   level:

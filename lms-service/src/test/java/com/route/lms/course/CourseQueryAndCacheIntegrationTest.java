@@ -6,6 +6,7 @@ import com.route.lms.course.entity.Course;
 import com.route.lms.course.entity.CourseLevel;
 import com.route.lms.course.entity.CourseStatus;
 import com.route.lms.course.repository.CourseRepository;
+import com.route.lms.course.service.CourseCacheService;
 import com.route.lms.course.service.CourseService;
 import com.route.lms.lesson.dto.CreateLessonRequest;
 import com.route.lms.lesson.entity.Lesson;
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CourseQueryAndCacheIntegrationTest {
 
     @Autowired private CourseService courseService;
+    @Autowired private CourseCacheService courseCacheService;
     @Autowired private CourseRepository courseRepository;
     @Autowired private LessonRepository lessonRepository;
     @Autowired private TagRepository tagRepository;
@@ -115,16 +117,15 @@ class CourseQueryAndCacheIntegrationTest {
     }
 
     @Test
-    void optimizedDetailsLoadingUsesFetchJoinWithoutCartesianProduct() {
-        long count = countStatements("OPTIMIZED course details", () -> {
-            Course c = courseRepository.findByIdWithInstructorAndTags(courseId).orElseThrow();
-            List<Lesson> lessons = lessonRepository.findByCourseIdOrderByOrderIndexAsc(courseId);
+    void optimizedDetailsLoadingUsesSingleQueryWithoutDuplicates() {
+        long count = countStatements("OPTIMIZED single-query course details", () -> {
+            Course c = courseRepository.findByIdWithDetails(courseId).orElseThrow();
             c.getInstructor().getFullName();
-            c.getTags().forEach(Tag::getName);
-            assertThat(lessons).extracting(Lesson::getOrderIndex).containsExactly(1, 2, 3);
+            assertThat(c.getTags()).hasSize(3);
+            assertThat(c.getLessons()).hasSize(3);
+            assertThat(c.getLessons()).extracting(Lesson::getOrderIndex).containsExactly(1, 2, 3);
         });
-        // 1 fetch-join (course + instructor + tags) + 1 for ordered lessons.
-        assertThat(count).isEqualTo(2);
+        assertThat(count).isEqualTo(1);
     }
 
     @Test
@@ -145,11 +146,10 @@ class CourseQueryAndCacheIntegrationTest {
 
     @Test
     void secondDetailsCallIsServedFromCacheWithNoSql() {
-        CourseDetailsResponse first = courseService.getCourseDetails(courseId, ownerEmail);
+        CourseDetailsResponse first = courseCacheService.getCourseDetails(courseId);
         stats.clear();
-        CourseDetailsResponse second = courseService.getCourseDetails(courseId, ownerEmail);
+        CourseDetailsResponse second = courseCacheService.getCourseDetails(courseId);
 
-        // Only the caller lookup is absent too: PUBLISHED courses return without any user query.
         assertThat(stats.getPrepareStatementCount()).isZero();
         assertThat(second).isEqualTo(first);
         assertThat(cacheManager.getCache("courses").get(courseId)).isNotNull();

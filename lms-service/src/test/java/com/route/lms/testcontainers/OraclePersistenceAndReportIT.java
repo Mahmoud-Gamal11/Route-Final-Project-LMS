@@ -6,13 +6,16 @@ import com.route.lms.certificate.entity.Certificate;
 import com.route.lms.cohort.entity.Cohort;
 import com.route.lms.cohort.entity.CohortStatus;
 import com.route.lms.common.response.PagedResponse;
+import com.route.lms.course.dto.CourseDetailsResponse;
 import com.route.lms.course.dto.CourseSummaryResponse;
 import com.route.lms.course.entity.Course;
 import com.route.lms.course.entity.CourseLevel;
 import com.route.lms.course.entity.CourseStatus;
+import com.route.lms.course.service.CourseCacheService;
 import com.route.lms.course.service.CourseService;
 import com.route.lms.enrollment.entity.Enrollment;
 import com.route.lms.enrollment.entity.EnrollmentStatus;
+import com.route.lms.lesson.dto.LessonResponse;
 import com.route.lms.lesson.entity.Lesson;
 import com.route.lms.report.entity.CohortReportView;
 import com.route.lms.report.repository.CohortReportRepository;
@@ -21,7 +24,10 @@ import com.route.lms.submission.entity.SubmissionStatus;
 import com.route.lms.tag.entity.Tag;
 import com.route.lms.user.entity.Role;
 import com.route.lms.user.entity.User;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
 import org.hibernate.annotations.Immutable;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,8 +60,10 @@ class OraclePersistenceAndReportIT extends AbstractLmsTestcontainersIT {
     @Autowired private DataSource dataSource;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private CourseService courseService;
+    @Autowired private CourseCacheService courseCacheService;
     @Autowired private CohortReportRepository cohortReportRepository;
     @Autowired private TransactionTemplate transactionTemplate;
+    @Autowired private EntityManagerFactory emf;
 
     @BeforeEach
     void setUp() {
@@ -155,12 +163,12 @@ class OraclePersistenceAndReportIT extends AbstractLmsTestcontainersIT {
         assertThat(reloadedSubmission.getScore()).isEqualByComparingTo("9876543210.50");
         assertThat(reloadedSubmission.getFinalScore()).isEqualByComparingTo("8888888889.45");
 
-        Integer rawIsLate = jdbcTemplate.queryForObject(
+        Boolean rawIsLate = jdbcTemplate.queryForObject(
                 "SELECT is_late FROM submissions WHERE id = ?",
-                Integer.class,
+                Boolean.class,
                 submission.getId()
         );
-        assertThat(rawIsLate).isEqualTo(1);
+        assertThat(rawIsLate).isTrue();
 
         Certificate reloadedCert = certificateRepository.findById(certificate.getId()).orElseThrow();
         assertThat(reloadedCert.getVerificationCode()).isEqualTo("ORCL23AI");
@@ -203,6 +211,69 @@ class OraclePersistenceAndReportIT extends AbstractLmsTestcontainersIT {
         assertThatThrownBy(() -> jdbcTemplate.update(
                 "INSERT INTO courses (title, description, course_level, status, instructor_id) VALUES ('Bad FK', 'Desc', 'BEGINNER', 'DRAFT', 9999999)"
         )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // 5. CHECK constraint: chk_enrollments_final_grade (0..100)
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE enrollments SET final_grade = 105.00 WHERE student_id = ? AND cohort_id = ?",
+                student.getId(), cohort.getId()
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // 6. CHECK constraint: chk_submissions_score (>= 0)
+        Assignment assignment = new Assignment();
+        assignment.setCohort(cohort);
+        assignment.setTitle("Negative Score Guard");
+        assignment.setDescription("Desc");
+        assignment.setMaxScore(100L);
+        assignment.setDueAt(LocalDateTime.of(2027, 5, 1, 23, 59));
+        assignment.setLatePolicy(LatePolicy.REJECT_LATE);
+        assignment = assignmentRepository.saveAndFlush(assignment);
+        Long assignmentId = assignment.getId();
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO submissions (assignment_id, student_id, content, is_late, score, status) VALUES (?, ?, 'Ans', FALSE, -1.00, 'GRADED')",
+                assignmentId, student.getId()
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void courseDetailsWithThreeTagsAndThreeLessonsLoadsInExactlyOneSqlQueryOnOracle() {
+        User instructor = saveUser("Single Query Inst", "single-q-inst@route.com", Role.INSTRUCTOR);
+        Tag t1 = tagRepository.saveAndFlush(new Tag("java"));
+        Tag t2 = tagRepository.saveAndFlush(new Tag("spring"));
+        Tag t3 = tagRepository.saveAndFlush(new Tag("oracle"));
+
+        Course course = saveCourse(
+                "Single Query Oracle Course",
+                "Long Oracle CLOB description ".repeat(150),
+                CourseLevel.ADVANCED,
+                CourseStatus.PUBLISHED,
+                instructor,
+                Set.of(t1, t2, t3)
+        );
+        for (int i = 3; i >= 1; i--) { // inserted in reverse order intentionally
+            Lesson lesson = new Lesson();
+            lesson.setCourse(course);
+            lesson.setTitle("Lesson " + i);
+            lesson.setContent("Oracle CLOB lesson content " + i);
+            lesson.setOrderIndex(i);
+            lesson.setDurationMinutes(20 * i);
+            lessonRepository.saveAndFlush(lesson);
+        }
+
+        Statistics stats = emf.unwrap(SessionFactory.class).getStatistics();
+        courseCacheService.evictCourseDetails(course.getId());
+        stats.clear();
+
+        CourseDetailsResponse details = courseCacheService.getCourseDetails(course.getId());
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(1);
+        assertThat(details.tags()).containsExactly("java", "oracle", "spring");
+        assertThat(details.lessons()).hasSize(3);
+        assertThat(details.lessons()).extracting(LessonResponse::orderIndex).containsExactly(1, 2, 3);
+
+        // Second call served from Redis with 0 SQL statements
+        stats.clear();
+        CourseDetailsResponse cached = courseCacheService.getCourseDetails(course.getId());
+        assertThat(stats.getPrepareStatementCount()).isZero();
+        assertThat(cached).isEqualTo(details);
     }
 
     @Test

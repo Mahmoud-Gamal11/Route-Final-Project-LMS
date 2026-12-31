@@ -138,13 +138,13 @@ class OracleNotificationIT {
         assertThat(cert.id()).isGreaterThan(graded.id());
         assertThat(enrolled.read()).isFalse();
 
-        // Verify raw Oracle NUMBER(1) is_read column stores 0 before markAsRead
-        Integer rawBefore = jdbcTemplate.queryForObject(
+        // Verify raw Oracle native BOOLEAN is_read column stores FALSE before markAsRead
+        Boolean rawBefore = jdbcTemplate.queryForObject(
                 "SELECT is_read FROM notifications WHERE id = ?",
-                Integer.class,
+                Boolean.class,
                 enrolled.id()
         );
-        assertThat(rawBefore).isEqualTo(0);
+        assertThat(rawBefore).isFalse();
 
         assertThat(notificationService.getUnreadCount(userId).unreadCount()).isEqualTo(3L);
         assertThat(notificationService.getUnreadCount(otherUserId).unreadCount()).isEqualTo(1L);
@@ -152,13 +152,13 @@ class OracleNotificationIT {
         NotificationResponse marked = notificationService.markAsRead(enrolled.id(), userId);
         assertThat(marked.read()).isTrue();
 
-        // Verify raw Oracle NUMBER(1) is_read column stores 1 after markAsRead
-        Integer rawAfter = jdbcTemplate.queryForObject(
+        // Verify raw Oracle native BOOLEAN is_read column stores TRUE after markAsRead
+        Boolean rawAfter = jdbcTemplate.queryForObject(
                 "SELECT is_read FROM notifications WHERE id = ?",
-                Integer.class,
+                Boolean.class,
                 enrolled.id()
         );
-        assertThat(rawAfter).isEqualTo(1);
+        assertThat(rawAfter).isTrue();
 
         Page<NotificationResponse> allForUser = notificationService.getUserNotifications(userId, false, 0, 10);
         assertThat(allForUser.getTotalElements()).isEqualTo(3L);
@@ -184,12 +184,7 @@ class OracleNotificationIT {
 
         // CHECK constraint chk_notifications_type
         assertThatThrownBy(() -> jdbcTemplate.update(
-                "INSERT INTO notifications (user_id, type, title, message, is_read) VALUES (3003, 'INVALID_TYPE', 'T', 'M', 0)"
-        )).isInstanceOf(DataIntegrityViolationException.class);
-
-        // CHECK constraint chk_notifications_is_read (0 or 1)
-        assertThatThrownBy(() -> jdbcTemplate.update(
-                "INSERT INTO notifications (user_id, type, title, message, is_read) VALUES (3003, 'ENROLLMENT_CONFIRMED', 'T', 'M', 2)"
+                "INSERT INTO notifications (user_id, type, title, message, is_read) VALUES (3003, 'INVALID_TYPE', 'T', 'M', FALSE)"
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 

@@ -41,6 +41,8 @@ public class CacheConfig {
                         )
                 );
 
-        return builder -> builder.withCacheConfiguration(COURSES_CACHE, coursesConfig);
+        return builder -> builder
+                .transactionAware()
+                .withCacheConfiguration(COURSES_CACHE, coursesConfig);
     }
 }

@@ -134,14 +134,14 @@ In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route
 | `POST` | `/api/v1/auth/register` | Public | Register a new `STUDENT` account | `lms-service` |
 | `POST` | `/api/v1/auth/login` | Public | Authenticate and issue 60-min JWT (429 after 5 failed attempts in 15m) | `lms-service` |
 | `GET` | `/api/v1/users/me` | Authenticated | Get current authenticated user profile | `lms-service` |
-| `POST` | `/api/v1/users/instructors` | `ADMIN` | Create an `INSTRUCTOR` account | `lms-service` |
+| `POST` | `/api/v1/admin/users` | `ADMIN` | Create an `INSTRUCTOR` account | `lms-service` |
 | `POST` | `/api/v1/courses` | `INSTRUCTOR`, `ADMIN` | Create a course in `DRAFT` status | `lms-service` |
 | `PUT` | `/api/v1/courses/{id}` | Course Instructor, `ADMIN` | Update non-archived course and evict cache | `lms-service` |
 | `POST` | `/api/v1/courses/{id}/lessons` | Course Instructor, `ADMIN` | Add a lesson with unique `orderIndex` and evict cache | `lms-service` |
 | `PATCH` | `/api/v1/courses/{id}/publish` | Course Instructor, `ADMIN` | Publish `DRAFT` course with >= 1 lesson and evict cache | `lms-service` |
 | `PATCH` | `/api/v1/courses/{id}/archive` | Course Instructor, `ADMIN` | Archive `PUBLISHED` course and evict cache | `lms-service` |
 | `GET` | `/api/v1/courses` | Authenticated | List `PUBLISHED` courses (`q`, `level`, `tag`, `page`, `size<=50`, `sort`) | `lms-service` |
-| `GET` | `/api/v1/courses/{id}` | Authenticated | Get course details with ordered lessons (cached 10 min) | `lms-service` |
+| `GET` | `/api/v1/courses/{id}` | Authenticated | Get course details with ordered lessons (cached 10 min; lesson `content` filtered to `null` for non-enrolled/unauthorized callers) | `lms-service` |
 | `POST` | `/api/v1/admin/cohorts` | `ADMIN` | Open a cohort for a `PUBLISHED` course | `lms-service` |
 | `PATCH` | `/api/v1/admin/cohorts/{id}/status` | `ADMIN` | Transition cohort status (`OPEN->IN_PROGRESS\|CANCELLED`, `IN_PROGRESS->CANCELLED`) | `lms-service` |
 | `POST` | `/api/v1/admin/cohorts/{id}/close` | `ADMIN` | Atomically grade active enrollments, issue certificates, and complete cohort | `lms-service` |
@@ -154,7 +154,7 @@ In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route
 | `POST` | `/api/v1/cohorts/{id}/assignments` | Course Instructor | Create an assignment with `REJECT_LATE` or `FIXED_PENALTY` policy | `lms-service` |
 | `POST` | `/api/v1/assignments/{id}/submissions` | Active Cohort `STUDENT` | Submit an assignment (Strategy/Factory late policy enforcement) | `lms-service` |
 | `GET` | `/api/v1/submissions/{id}` | Owning `STUDENT`, Course Instructor, `ADMIN` | View submission details (`404` to unauthorized users) | `lms-service` |
-| `PUT` | `/api/v1/submissions/{id}/grade` | Course Instructor | Grade submission, compute `finalScore`, and dispatch `SubmissionGraded` | `lms-service` |
+| `PUT` | `/api/v1/submissions/{id}/grade` | Course Instructor | Grade submission, compute `finalScore`, and dispatch `SubmissionGraded` (rejects with `409 COHORT_ALREADY_COMPLETED` after cohort closure) | `lms-service` |
 | `GET` | `/api/v1/certificates/verify/{code}` | Public | Verify a certificate publicly by its 8-character code | `lms-service` |
 | `GET` | `/api/v1/admin/reports/cohorts?minEnrollments=5` | `ADMIN` | Read-only `@Immutable` JPA view (`CohortReportView`) report with `@Query` (`:minEnrollments`, sorted by `averageFinalGrade` desc, NULLs last) | `lms-service` |
 | `POST` | `/internal/notifications` | Internal (`X-Internal-Key`) | Receive sealed internal notification events (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) | `notification-service` |
@@ -186,23 +186,42 @@ In `dev` profile, `DevDataSeeder` (`@PostConstruct`) seeds 1 admin (`admin@route
 
 ## 9. Testing
 
+### Unit & Slice Tests (No Docker Required)
 ```bash
-cd lms-service && mvn clean test
-cd ../notification-service && mvn clean test
+cd lms-service && mvn clean test -B
+cd ../notification-service && mvn clean test -B
 ```
 
-Latest verified test counts (H2 `test` profile):
-- `lms-service`: **292 tests passing** (0 failures, 0 errors, 0 skipped — including `FullJourneyIntegrationTest`, `CohortClosureAtomicityIntegrationTest`, `CohortReportRepositoryTest`, `CohortReportIntegrationTest`, and `CourseQueryAndCacheIntegrationTest`)
-- `notification-service`: **9 tests passing** (0 failures, 0 errors, 0 skipped)
+### Real Oracle & Redis Testcontainers Integration Tests (Requires Docker)
+```bash
+cd lms-service && mvn test-compile failsafe:integration-test failsafe:verify -B
+cd ../notification-service && mvn test-compile failsafe:integration-test failsafe:verify -B
+```
+
+### Full Suite (Unit + Testcontainers Integration Tests)
+```bash
+cd lms-service && mvn clean verify -B
+cd ../notification-service && mvn clean verify -B
+```
+
+See [docs/PHASE_12_1_TESTCONTAINERS.md](docs/PHASE_12_1_TESTCONTAINERS.md) for Oracle 23ai Free vs local 26ai Free notes, container lifecycle, and troubleshooting.
 
 ## 10. Important Technical Decisions
 
 - **Stateless JWT & BCrypt:** Tokens signed with HMAC-SHA (`jjwt 0.12.6`, 60-minute lifetime); passwords hashed with `BCryptPasswordEncoder`.
-- **Why CSRF is disabled:** The API is stateless and authenticates with a `Bearer` token in the `Authorization` header rather than cookies. Browsers do not automatically attach `Authorization` headers to cross-site requests, so CSRF attacks do not apply.
-- **N+1 Problem in Course Details & Fix:**
+- **Why CSRF is disabled:** The API is stateless and authenticates with a `Bearer` token in the `Authorization` header rather than cookies.
+- **Lesson Content Authorization & Shared Cache Isolation:** `CourseCacheService.getCourseDetails(id)` caches the full unredacted `CourseDetailsResponse` under `courses::{id}`. `CourseService.getCourseDetails(id, userEmail)` filters after cache lookup: `ADMIN`, the owning instructor, or a `STUDENT` with an eligible enrollment (`ACTIVE`, `PASSED`, `FAILED` in a non-`CANCELLED` cohort) sees full lesson content; all other authenticated users receive newly constructed records with `content = null`. User-specific responses are never stored in Redis.
+- **Single-Query Course Details Fix:** `Course.lessons` uses `Set<Lesson>` (`LinkedHashSet` with `@OrderBy("orderIndex ASC")`), allowing `CourseRepository.findByIdWithDetails` (`JOIN FETCH c.instructor LEFT JOIN FETCH c.tags LEFT JOIN FETCH c.lessons`, without SQL `DISTINCT` to avoid Oracle `ORA-22848` on `CLOB` columns) to load the full course graph in **1 SQL SELECT** (verified on real Oracle 23ai Free and H2). Listing uses `@EntityGraph(attributePaths = "instructor")`.
+- **Transaction-Aware Redis Cache Eviction:** `CacheConfig` enables `.transactionAware()` on `RedisCacheManager` so `@CacheEvict` executes only after DB commit; rolled-back transactions do not evict cached entries.
+- **Score Precision Decision (`NUMBER(12,2)`):** `LMS.SUBMISSIONS.SCORE` and `FINAL_SCORE` intentionally remain `NUMBER(12,2)` because `LMS.ASSIGNMENTS.MAX_SCORE` is `NUMBER(10)` (up to `9,999,999,999`), which would overflow `NUMBER(5,2)`. Non-negative `CHECK` constraints (`score >= 0`, `final_score >= 0`) and `0..100` grade constraints (`enrollments.final_grade`, `certificates.final_grade`) are enforced in Oracle.
+- **Database Initialization & Non-Destructive Migrations:** Fresh Oracle volumes initialize from `database/init/`. Existing databases must apply non-destructive migration scripts under `database/migrations/` (e.g., `database/migrations/V2__constraints_and_boolean_migration.sql`) rather than running `docker compose down -v`.
+- **Completed-Cohort Regrading Guard:** `SubmissionService.gradeSubmission` rejects grading/regrading with HTTP `409 Conflict` (`COHORT_ALREADY_COMPLETED`) after cohort completion.
+- **Safe Production Admin Bootstrap:** `ProdAdminBootstrapRunner` (`@Profile("prod")`) provisions an initial `ADMIN` from `ADMIN_EMAIL` and `ADMIN_PASSWORD` only when both are set, no `ADMIN` exists, and the email is unused (never silently promotes accounts or logs secrets).
+- **Cloud Deployment Guide:** See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the complete Linux (>= 4 GB RAM) deployment runbook. No public Swagger URL is published until live cloud deployment is verified.
+- **N+1 Problem in Course Details & Single-Query Fix:**
   - *Why it occurred:* `Course.instructor`, `Course.tags`, and `Course.lessons` are `LAZY`, causing 4 queries on naive `findById` mapping (and `1 + N` instructor queries on listing).
-  - *How it was fixed:* `CourseRepository.findByIdWithInstructorAndTags` uses `JOIN FETCH` for instructor and tags, paired with `LessonRepository.findByCourseIdOrderByOrderIndexAsc` (2 constant queries, avoiding Cartesian product). Listing uses `@EntityGraph(attributePaths = "instructor")`.
-  - *Captured SQL (H2 test DB, [docs/evidence/n-plus-1-sql.log](docs/evidence/n-plus-1-sql.log)):*
+  - *How it was fixed:* `Course.lessons` uses `Set<Lesson>` (`LinkedHashSet` with `@OrderBy("orderIndex ASC")`) so `CourseRepository.findByIdWithDetails` (`JOIN FETCH c.instructor LEFT JOIN FETCH c.tags LEFT JOIN FETCH c.lessons`, without SQL `DISTINCT` to avoid Oracle `ORA-22848` on `CLOB` columns) loads the full course graph in **1 SQL SELECT** (verified on real Oracle 23ai Free in `OraclePersistenceAndReportIT` and on H2 in `CourseQueryAndCacheIntegrationTest`). Listing uses `@EntityGraph(attributePaths = "instructor")`.
+  - *Captured SQL (`CourseQueryAndCacheIntegrationTest`, [docs/evidence/n-plus-1-sql.log](docs/evidence/n-plus-1-sql.log)):*
 
   Before (4 statements):
   ```sql
@@ -212,27 +231,26 @@ Latest verified test counts (H2 `test` profile):
   select l1_0.course_id,l1_0.id,l1_0.content,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 where l1_0.course_id=? order by l1_0.order_index
   ```
 
-  After (2 statements — `DISTINCT` was later removed in Phase 11 for Oracle `ORA-22848` CLOB compatibility; Hibernate 6 deduplicates `JOIN FETCH` automatically):
+  After (1 statement — no SQL `DISTINCT` for Oracle `CLOB` compatibility; Hibernate 6 deduplicates root entities in memory):
   ```sql
-  select c1_0.id,c1_0.created_at,c1_0.description,c1_0.instructor_id,i1_0.id,i1_0.created_at,i1_0.email,i1_0.full_name,i1_0.password,i1_0.phone,i1_0.role,c1_0.course_level,c1_0.prerequisite_id,c1_0.status,t1_0.course_id,t1_1.id,t1_1.name,c1_0.title,c1_0.updated_at from courses c1_0 join users i1_0 on i1_0.id=c1_0.instructor_id left join course_tags t1_0 on c1_0.id=t1_0.course_id left join tags t1_1 on t1_1.id=t1_0.tag_id where c1_0.id=?
-  select l1_0.id,l1_0.content,l1_0.course_id,l1_0.duration_minutes,l1_0.order_index,l1_0.title from lessons l1_0 join courses c1_0 on c1_0.id=l1_0.course_id where c1_0.id=? order by l1_0.order_index
+  select c1_0.id,c1_0.created_at,c1_0.description,c1_0.instructor_id,i1_0.id,i1_0.created_at,i1_0.email,i1_0.full_name,i1_0.password,i1_0.phone,i1_0.role,l1_0.course_id,l1_0.id,l1_0.content,l1_0.duration_minutes,l1_0.order_index,l1_0.title,c1_0.course_level,c1_0.prerequisite_id,c1_0.status,t1_0.course_id,t1_1.id,t1_1.name,c1_0.title,c1_0.updated_at from courses c1_0 join users i1_0 on i1_0.id=c1_0.instructor_id left join course_tags t1_0 on c1_0.id=t1_0.course_id left join tags t1_1 on t1_1.id=t1_0.tag_id left join lessons l1_0 on c1_0.id=l1_0.course_id where c1_0.id=? order by l1_0.order_index
   ```
 - **Why Course Details are Cached & Not Course Lists:** Course details are read frequently by `id` and evicted cleanly with `@CacheEvict(value = "courses", key = "#id")`. Course listings depend on combinations of `q`, `level`, `tag`, `page`, `size`, and `sort`, making cache key explosion and invalidation complex.
 - **Database-per-Service & What Happens When `notification-service` Is Down:** `lms-service` and `notification-service` own strictly isolated Oracle schemas (`LMS` and `NOTIFY`) with zero cross-schema foreign keys. Outbound notifications (`ENROLLMENT_CONFIRMED`, `SUBMISSION_GRADED`, `CERTIFICATE_ISSUED`) run inside `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` via Java's `HttpClient` on virtual threads with a 5-second timeout and `Semaphore(5)` concurrency cap. If `notification-service` is down, slow, or returns an HTTP error, `NotificationClient` logs a `WARN` with the event metadata and returns normally—enrolling, grading, and closing a cohort still commit and succeed without blocking or rolling back.
 - **AOP Slow-Method Logging:** `SlowServiceMethodAspect` logs a `WARN` with method signature and duration whenever any service method under `com.route.lms..service..*` exceeds `500 ms` (never logging arguments, passwords, or tokens).
 - **SQL Injection Prevention in Reports (`@Query` + `:minEnrollments` Named Parameter):** When an application builds SQL or JPQL by concatenating untrusted user input directly into the query string (e.g., `"... WHERE r.enrolledCount >= " + minEnrollments`), an attacker can inject query syntax (such as `0 OR 1=1`) that alters the intended query structure and causes unauthorized data access or unintended database behavior. The cohort report endpoint prevents this class of injection by mapping `cohort_report_view` to a read-only `@Immutable` JPA entity (`CohortReportView`) and binding `:minEnrollments` as a named parameter in a fixed Spring Data JPA `@Query`, which Hibernate compiles into a parameterized JDBC `PreparedStatement` so the database driver treats the value strictly as data rather than executable SQL syntax.
 
-## 11. Bonus Features (Phase 12 — Not Yet Implemented)
+## 11. Bonus Features (Phase 12)
 
-- **Implemented:** None
-- **Not Implemented (Optional — Scheduled for Phase 12):**
-  1. API Gateway (Spring Cloud Gateway)
-  2. Refresh Tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout`)
-  3. Separate Auth Service (`auth-service`, port 8083)
-  4. AI Assistant (`assistant-service`, port 8082, Spring AI)
-  5. Last-Seat Concurrency Protection (`@Version` optimistic locking)
-  6. Email Notifications (Spring Mail + MailHog)
-  7. Testcontainers (Oracle + Redis)
+- **Implemented:**
+  - **Bonus 7 — Testcontainers (+5 Points):** Real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`, `ddl-auto=validate`) and Redis 7 (`redis:7-alpine`) integration tests for `lms-service` (`OraclePersistenceAndReportIT`, `RedisCacheIntegrationIT`, `FullJourneyTestcontainersIT`) and `notification-service` (`OracleNotificationIT`), running automatically in GitHub Actions.
+- **Planned (Upcoming Phase 12 Sub-Phases):**
+  1. Last-Seat Concurrency Protection (`@Version` optimistic locking — Phase 12.2)
+  2. Email Notifications (Spring Mail + MailHog — Phase 12.3)
+  3. AI Assistant (`assistant-service`, port 8082, Spring AI — Phase 12.4)
+  4. Separate Auth Service (`auth-service`, port 8083 — Phase 12.5)
+  5. Refresh Tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout` — Phase 12.6)
+  6. API Gateway (Spring Cloud Gateway — Phase 12.7)
 
 ## 12. Deployment Status, Cloud Readiness Checklist & Live Demo Guide
 

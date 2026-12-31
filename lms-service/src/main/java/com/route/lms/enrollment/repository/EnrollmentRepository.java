@@ -1,5 +1,6 @@
 package com.route.lms.enrollment.repository;
 
+import com.route.lms.cohort.entity.CohortStatus;
 import com.route.lms.enrollment.entity.Enrollment;
 import com.route.lms.enrollment.entity.EnrollmentStatus;
 import org.springframework.data.domain.Page;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,6 +23,13 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
     boolean existsByStudentIdAndCohortIdAndStatus(Long studentId, Long cohortId, EnrollmentStatus status);
 
     boolean existsByStudentIdAndCohortCourseIdAndStatus(Long studentId, Long courseId, EnrollmentStatus status);
+
+    boolean existsByStudentIdAndCohortCourseIdAndStatusInAndCohortStatusNot(
+            Long studentId,
+            Long courseId,
+            Collection<EnrollmentStatus> statuses,
+            CohortStatus excludedCohortStatus
+    );
 
     long countByCohortIdAndStatus(Long cohortId, EnrollmentStatus status);
 
