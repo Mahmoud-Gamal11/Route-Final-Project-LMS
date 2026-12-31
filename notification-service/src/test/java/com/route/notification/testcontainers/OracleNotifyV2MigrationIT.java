@@ -101,6 +101,31 @@ class OracleNotifyV2MigrationIT {
                         String.class
                 );
                 assertThat(dataType).isEqualToIgnoringCase("BOOLEAN");
+
+                // Verify IDX_NOTIFICATIONS_USER_READ was recreated cleanly with (user_id ASC, is_read ASC, created_at DESC)
+                String indexStatus = jdbc.queryForObject(
+                        "SELECT status FROM user_indexes WHERE index_name = 'IDX_NOTIFICATIONS_USER_READ' AND table_name = 'NOTIFICATIONS'",
+                        String.class
+                );
+                assertThat(indexStatus).isEqualToIgnoringCase("VALID");
+
+                var indexedCols = jdbc.queryForList(
+                        "SELECT column_position, column_name, descend FROM user_ind_columns "
+                                + "WHERE index_name = 'IDX_NOTIFICATIONS_USER_READ' ORDER BY column_position"
+                );
+                assertThat(indexedCols).hasSize(3);
+                assertThat(indexedCols.get(0).get("COLUMN_NAME")).isEqualTo("USER_ID");
+                assertThat(indexedCols.get(0).get("DESCEND")).isEqualTo("ASC");
+                assertThat(indexedCols.get(1).get("COLUMN_NAME")).isEqualTo("IS_READ");
+                assertThat(indexedCols.get(1).get("DESCEND")).isEqualTo("ASC");
+                assertThat(indexedCols.get(2).get("DESCEND")).isEqualTo("DESC");
+
+                String descExpr = jdbc.queryForObject(
+                        "SELECT column_expression FROM user_ind_expressions "
+                                + "WHERE index_name = 'IDX_NOTIFICATIONS_USER_READ' AND column_position = 3",
+                        String.class
+                );
+                assertThat(descExpr).containsIgnoringCase("CREATED_AT");
             }
         }
     }
