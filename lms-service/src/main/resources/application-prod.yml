@@ -15,7 +15,9 @@ app:
 
 springdoc:
   swagger-ui:
-    enabled: false
+    enabled: true
+  api-docs:
+    enabled: true
 
 logging:
   level:
