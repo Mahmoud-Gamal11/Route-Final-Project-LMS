@@ -2,7 +2,7 @@ name: Route LMS CI
 
 on:
   push:
-    branches: [ main, develop, 'feature/**', 'chore/**', 'fix/**' ]
+    branches: [ main, develop, 'feature/**', 'chore/**', 'fix/**', 'test/**' ]
   pull_request:
     branches: [ main, develop ]
 
@@ -16,9 +16,12 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
-      - name: Build and Test lms-service
+      - name: Run lms-service unit tests
         working-directory: lms-service
         run: mvn clean test -B
+      - name: Run lms-service Oracle & Redis Testcontainers integration tests
+        working-directory: lms-service
+        run: mvn failsafe:integration-test failsafe:verify -B
       - name: Build lms-service Docker image
         run: docker build -t route-lms-service:ci ./lms-service
 
@@ -31,8 +34,11 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
-      - name: Build and Test notification-service
+      - name: Run notification-service unit tests
         working-directory: notification-service
         run: mvn clean test -B
+      - name: Run notification-service Oracle Testcontainers integration tests
+        working-directory: notification-service
+        run: mvn failsafe:integration-test failsafe:verify -B
       - name: Build notification-service Docker image
         run: docker build -t route-notification-service:ci ./notification-service

@@ -1,0 +1,27 @@
+spring:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.OracleDialect
+        jdbc:
+          time_zone: UTC
+        generate_statistics: true
+
+  cache:
+    type: redis
+
+  data:
+    redis:
+      timeout: 1500ms
+
+app:
+  security:
+    jwt:
+      secret: dGVzdC1zZWNyZXQta2V5LWZvci1qd3QtdmFsaWRhdGlvbi1tdXN0LWJlLTI1Ni1iaXRzLWxvbmc=
+      access-expiration-ms: 3600000
+  notification:
+    base-url: http://localhost:8081
+    internal-api-key: test-internal-key
