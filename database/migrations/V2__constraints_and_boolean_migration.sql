@@ -1,20 +1,28 @@
 -- ==============================================================================
 -- V2__constraints_and_boolean_migration.sql
--- Safe, non-destructive migration for EXISTING Oracle 23ai / 26ai databases.
+-- Data-preserving migration for EXISTING Oracle 23ai / 26ai databases.
+--
+-- Required execution account:
+--   SYS AS SYSDBA (or a DBA account with SET CONTAINER, ALTER SESSION, and DDL
+--   privileges across both LMS and NOTIFY schemas in FREEPDB1).
 --
 -- Changes applied:
 --   1. Adds non-negative CHECK constraints on LMS.SUBMISSIONS (score, final_score)
 --      and 0..100 CHECK constraints on LMS.ENROLLMENTS & LMS.CERTIFICATES (final_grade).
 --   2. Migrates LMS.SUBMISSIONS.IS_LATE and NOTIFY.NOTIFICATIONS.IS_READ from
---      NUMBER(1) (0/1) to native Oracle 23ai/26ai BOOLEAN without dropping tables
---      or deleting data.
+--      NUMBER(1) (0/1) to native Oracle 23ai/26ai BOOLEAN by adding temporary
+--      BOOLEAN columns, copying all existing values, and then dropping the old
+--      NUMBER(1) columns and renaming the BOOLEAN columns in place.
 --   3. Preserves LMS.SUBMISSIONS.SCORE and FINAL_SCORE as NUMBER(12,2) to support
 --      assignments.max_score NUMBER(10) up to 9,999,999,999.
 --
--- IMPORTANT:
+-- IMPORTANT WARNINGS:
+--   - Oracle DDL statements (ALTER TABLE, DROP COLUMN, RENAME COLUMN, DROP/CREATE INDEX)
+--     perform IMPLICIT COMMITS. This migration is NOT transactionally reversible
+--     with a SQL ROLLBACK.
 --   - Run Step 0 (Pre-Migration Validation Queries) FIRST and resolve any invalid
 --     rows before applying Steps 1 and 2.
---   - Take an Oracle Data Pump backup before executing in production.
+--   - Take an Oracle Data Pump (expdp) backup of LMS and NOTIFY before executing.
 -- ==============================================================================
 
 -- ==============================================================================
@@ -76,9 +84,19 @@ ALTER TABLE notifications RENAME COLUMN is_read_bool TO is_read;
 CREATE INDEX idx_notifications_user_read ON notifications (user_id, is_read, created_at DESC);
 
 -- ==============================================================================
--- ROLLBACK NOTES
+-- RECOVERY & ROLLBACK LIMITATIONS
 -- ==============================================================================
--- CHECK constraints can be reverted directly with ALTER TABLE ... DROP CONSTRAINT.
--- Reverting BOOLEAN -> NUMBER(1) requires the inverse temp-column swap
--- (add NUMBER(1), copy CASE WHEN col THEN 1 ELSE 0 END, drop BOOLEAN, rename)
--- or restoring from the pre-migration Oracle Data Pump export.
+-- Because every DDL statement in Oracle triggers an implicit commit and the old
+-- NUMBER(1) columns are dropped after copying into temporary BOOLEAN columns,
+-- this migration CANNOT be reversed with a SQL ROLLBACK.
+--
+-- Primary recovery path:
+--   Restore the LMS and NOTIFY schemas from the pre-migration Oracle Data Pump
+--   (expdp) backup using impdp (TABLE_EXISTS_ACTION=REPLACE) and redeploy the
+--   previous application version.
+--
+-- Alternative manual schema downgrade (maintenance window):
+--   Drop the added CHECK constraints with ALTER TABLE ... DROP CONSTRAINT, and
+--   perform the inverse temp-column swap (add NUMBER(1), copy CASE WHEN col
+--   THEN 1 ELSE 0 END, drop BOOLEAN column, rename NUMBER(1) column, rebuild
+--   NOTIFY.IDX_NOTIFICATIONS_USER_READ).
