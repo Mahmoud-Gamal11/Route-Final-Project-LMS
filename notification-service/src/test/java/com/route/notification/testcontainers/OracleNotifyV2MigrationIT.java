@@ -77,9 +77,10 @@ class OracleNotifyV2MigrationIT {
 
             // 3. Boot real notification-service context with ddl-auto=validate against migrated Oracle DB
             try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(NotificationApplication.class)
-                    .web(WebApplicationType.NONE)
+                    .web(WebApplicationType.SERVLET)
                     .profiles("testcontainers")
                     .run(
+                            "--server.port=0",
                             "--spring.datasource.url=" + oracle.getJdbcUrl(),
                             "--spring.datasource.username=notify",
                             "--spring.datasource.password=ChangeMeNotifyPassword123",

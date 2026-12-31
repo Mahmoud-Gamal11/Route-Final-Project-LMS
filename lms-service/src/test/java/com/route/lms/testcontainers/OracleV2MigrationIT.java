@@ -91,9 +91,10 @@ class OracleV2MigrationIT {
 
             // 3. Boot real lms-service context with ddl-auto=validate against migrated Oracle DB
             try (ConfigurableApplicationContext ctx = new SpringApplicationBuilder(RouteLmsApplication.class)
-                    .web(WebApplicationType.NONE)
+                    .web(WebApplicationType.SERVLET)
                     .profiles("testcontainers")
                     .run(
+                            "--server.port=0",
                             "--spring.datasource.url=" + oracle.getJdbcUrl(),
                             "--spring.datasource.username=lms",
                             "--spring.datasource.password=ChangeMeLmsPassword123",
