@@ -216,15 +216,16 @@ Because Oracle DDL issues implicit commits and drops the old `NUMBER(1)` columns
 
 ### 7.6 Applying `V3__cohort_optimistic_locking_version.sql` (Phase 12.2)
 Apply migrations in strict version order (`V2` before `V3`) on existing databases that were created prior to Phase 12.2:
-- **Required account:** `SYS AS SYSDBA` (or `LMS` schema owner) inside `FREEPDB1`.
-- **Backup & DDL warning:** Take an `expdp` backup of `LMS` before running. Oracle `ALTER TABLE` triggers an **implicit commit** and cannot be undone with SQL `ROLLBACK`.
+- **Required execution account & privileges (sole supported method):** `SYS AS SYSDBA` connected to PDB `FREEPDB1`. Because `V3__cohort_optimistic_locking_version.sql` executes `ALTER SESSION SET CONTAINER = FREEPDB1` and `ALTER SESSION SET CURRENT_SCHEMA = lms` before altering `LMS.COHORTS`, it requires `SYSDBA` (`SET CONTAINER`, `ALTER SESSION`, and `ALTER ANY TABLE` on `LMS`). Do **not** run this script as the `lms` schema owner.
+- **Target objects:** Connection container `FREEPDB1`, schema owner `LMS`, column `LMS.COHORTS.VERSION NUMBER(19) DEFAULT 0 NOT NULL` (preserves all existing cohort rows with default `0`; never modifies `NOTIFY`).
+- **Backup & DDL warning:** Take an `expdp` Data Pump backup of `LMS` before running. Oracle `ALTER TABLE` triggers an **implicit commit** and cannot be undone with SQL `ROLLBACK`.
 - **Precondition check (must return `0` before running V3):**
   ```bash
   set -a; . ./.env; set +a
   docker compose exec -T oracle-db sqlplus -s "sys/${ORACLE_SYS_PASSWORD}@//localhost:1521/FREEPDB1" as sysdba <<< \
     "SELECT COUNT(*) FROM dba_tab_columns WHERE owner = 'LMS' AND table_name = 'COHORTS' AND column_name = 'VERSION';"
   ```
-- **Execute V3:**
+- **Execute V3 (verified in `OracleV3MigrationIT` against real Oracle 23ai Free):**
   ```bash
   set -a; . ./.env; set +a
   docker compose cp database/migrations/V3__cohort_optimistic_locking_version.sql oracle-db:/tmp/V3__cohort_optimistic_locking_version.sql

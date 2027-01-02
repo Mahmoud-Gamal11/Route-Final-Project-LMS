@@ -3,9 +3,19 @@
 -- Adds optimistic locking version column to LMS.COHORTS for Phase 12.2
 -- (Last-Seat Protection — Bonus 5).
 --
--- Required execution account:
---   SYS AS SYSDBA (or the LMS schema owner with ALTER TABLE on LMS.COHORTS
---   inside FREEPDB1).
+-- Required execution account & privileges (sole supported execution contract):
+--   SYS AS SYSDBA connected to PDB FREEPDB1.
+--   Why required: this script executes `ALTER SESSION SET CONTAINER = FREEPDB1`,
+--   switches schema via `ALTER SESSION SET CURRENT_SCHEMA = lms`, and runs
+--   `ALTER TABLE cohorts ADD (...)` against the LMS schema. The `lms` schema
+--   user does NOT hold `SET CONTAINER` privilege and must NOT be used to run
+--   this script directly.
+--
+-- Target database objects:
+--   Connection container: FREEPDB1
+--   Target schema owner:  LMS
+--   Target table/column:  LMS.COHORTS.VERSION NUMBER(19) DEFAULT 0 NOT NULL
+--   NOTIFY schema:        Unchanged (never touched)
 --
 -- One-time execution check (Precondition):
 --   SELECT COUNT(*) AS version_col_exists
