@@ -27,6 +27,8 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Single transactional enrollment attempt enforcing optimistic last-seat locking
@@ -39,7 +41,15 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class EnrollmentTransactionService {
 
-    private static final String DUPLICATE_ENROLLMENT_CONSTRAINT = "uq_enrollments_student_cohort";
+    private static final String DUPLICATE_ENROLLMENT_CONSTRAINT = "UQ_ENROLLMENTS_STUDENT_COHORT";
+    private static final Pattern ORACLE_UNIQUE_CONSTRAINT_PATTERN = Pattern.compile(
+            "ORA-00001\\s*:\\s*unique constraint\\s*\\(([^()\\s]+)\\)\\s*violated",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern QUOTED_UNIQUE_CONSTRAINT_PATTERN = Pattern.compile(
+            "unique constraint\\s+\"([^\"]+)\"",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final EnrollmentRepository enrollmentRepository;
     private final CohortRepository cohortRepository;
@@ -130,10 +140,12 @@ public class EnrollmentTransactionService {
             if (current instanceof SQLException sqlEx) {
                 int errorCode = sqlEx.getErrorCode();
                 String sqlState = sqlEx.getSQLState();
-                String message = sqlEx.getMessage();
                 boolean isUniqueViolationCode = errorCode == 1 || "23505".equals(sqlState);
-                if (isUniqueViolationCode && message != null && matchesDuplicateEnrollmentConstraint(message)) {
-                    return true;
+                if (isUniqueViolationCode) {
+                    String extracted = extractConstraintFromSqlMessage(sqlEx.getMessage());
+                    if (matchesDuplicateEnrollmentConstraint(extracted)) {
+                        return true;
+                    }
                 }
             }
             current = current.getCause();
@@ -141,8 +153,66 @@ public class EnrollmentTransactionService {
         return false;
     }
 
-    private boolean matchesDuplicateEnrollmentConstraint(String value) {
-        return value.toLowerCase(Locale.ROOT).contains(DUPLICATE_ENROLLMENT_CONSTRAINT);
+    static String extractConstraintFromSqlMessage(String message) {
+        if (message == null || message.isBlank()) {
+            return null;
+        }
+        Matcher oracleMatcher = ORACLE_UNIQUE_CONSTRAINT_PATTERN.matcher(message);
+        if (oracleMatcher.find()) {
+            return oracleMatcher.group(1);
+        }
+        Matcher quotedMatcher = QUOTED_UNIQUE_CONSTRAINT_PATTERN.matcher(message);
+        if (quotedMatcher.find()) {
+            return quotedMatcher.group(1);
+        }
+        return null;
+    }
+
+    static boolean matchesDuplicateEnrollmentConstraint(String rawIdentifier) {
+        if (rawIdentifier == null) {
+            return false;
+        }
+        String trimmed = rawIdentifier.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        String unqualified;
+        int dotIndex = trimmed.indexOf('.');
+        if (dotIndex >= 0) {
+            if (trimmed.indexOf('.', dotIndex + 1) >= 0) {
+                return false;
+            }
+            String schemaPart = stripMatchingQuotes(trimmed.substring(0, dotIndex).trim());
+            if (schemaPart == null || schemaPart.isEmpty()) {
+                return false;
+            }
+            unqualified = trimmed.substring(dotIndex + 1).trim();
+        } else {
+            unqualified = trimmed;
+        }
+        String normalized = stripMatchingQuotes(unqualified);
+        if (normalized == null || normalized.isEmpty()) {
+            return false;
+        }
+        return DUPLICATE_ENROLLMENT_CONSTRAINT.equals(normalized.toUpperCase(Locale.ROOT));
+    }
+
+    private static String stripMatchingQuotes(String identifier) {
+        if (identifier.length() >= 2) {
+            char first = identifier.charAt(0);
+            char last = identifier.charAt(identifier.length() - 1);
+            if ((first == '"' && last == '"') || (first == '`' && last == '`')) {
+                String inner = identifier.substring(1, identifier.length() - 1).trim();
+                if (inner.indexOf('"') >= 0 || inner.indexOf('`') >= 0) {
+                    return null;
+                }
+                return inner;
+            }
+        }
+        if (identifier.indexOf('"') >= 0 || identifier.indexOf('`') >= 0) {
+            return null;
+        }
+        return identifier;
     }
 
     private User loadUserByEmail(String email) {

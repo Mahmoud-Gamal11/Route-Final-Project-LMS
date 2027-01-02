@@ -241,6 +241,108 @@ class EnrollmentServiceTest {
     }
 
     @Test
+    void exactConstraintNormalizationAcceptsLegitimateVariationsAndRejectsFalsePositives() {
+        // A. Exact matching — legitimate variations
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("UQ_ENROLLMENTS_STUDENT_COHORT")).isTrue();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("uq_enrollments_student_cohort")).isTrue();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("Uq_Enrollments_Student_Cohort")).isTrue();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("LMS.UQ_ENROLLMENTS_STUDENT_COHORT")).isTrue();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("\"LMS\".\"UQ_ENROLLMENTS_STUDENT_COHORT\"")).isTrue();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("\"UQ_ENROLLMENTS_STUDENT_COHORT\"")).isTrue();
+
+        // B. False-positive protection
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("UQ_ENROLLMENTS_STUDENT_COHORT_V2")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("PREFIX_UQ_ENROLLMENTS_STUDENT_COHORT")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("LMS.UQ_ENROLLMENTS_STUDENT_COHORT_EXTRA")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("LMS.UQ_USERS_EMAIL")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("LMS.FK_ENROLLMENTS_COHORT")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("LMS.CHK_ENROLLMENTS_STATUS")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("A.B.UQ_ENROLLMENTS_STUDENT_COHORT")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("\"UQ_ENROLLMENTS_STUDENT_COHORT")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint("")).isFalse();
+        assertThat(EnrollmentTransactionService.matchesDuplicateEnrollmentConstraint(null)).isFalse();
+    }
+
+    @Test
+    void longerConstraintContainingTargetNameIsNotTranslatedToAlreadyEnrolled() {
+        when(cohortRepository.findByIdWithCourseAndInstructor(200L)).thenReturn(Optional.of(cohort));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.findByStudentIdAndCohortId(1L, 200L)).thenReturn(Optional.empty());
+        when(enrollmentRepository.countByCohortIdAndStatus(200L, EnrollmentStatus.ACTIVE)).thenReturn(0L);
+        ConstraintViolationException longerCve = new ConstraintViolationException(
+                "unique constraint violated",
+                new java.sql.SQLException("ORA-00001: unique constraint (LMS.UQ_ENROLLMENTS_STUDENT_COHORT_EXTRA) violated", "23000", 1),
+                "LMS.UQ_ENROLLMENTS_STUDENT_COHORT_EXTRA"
+        );
+        DataIntegrityViolationException dive = new DataIntegrityViolationException("other unique", longerCve);
+        when(enrollmentRepository.saveAndFlush(any(Enrollment.class))).thenThrow(dive);
+
+        assertThatThrownBy(() -> service.enroll(200L, "student@route.com"))
+                .isSameAs(dive);
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void checkNotNullAndUnparseableJdbcViolationsAreRethrownUntouched() {
+        when(cohortRepository.findByIdWithCourseAndInstructor(200L)).thenReturn(Optional.of(cohort));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.findByStudentIdAndCohortId(1L, 200L)).thenReturn(Optional.empty());
+        when(enrollmentRepository.countByCohortIdAndStatus(200L, EnrollmentStatus.ACTIVE)).thenReturn(0L);
+
+        // CHECK constraint
+        DataIntegrityViolationException checkErr = new DataIntegrityViolationException(
+                "check",
+                new ConstraintViolationException("chk", new java.sql.SQLException("ORA-02290", "23000", 2290), "LMS.CHK_ENROLLMENTS_STATUS")
+        );
+        // NOT NULL violation
+        DataIntegrityViolationException notNullErr = new DataIntegrityViolationException(
+                "not null",
+                new java.sql.SQLException("ORA-01400: cannot insert NULL into (LMS.ENROLLMENTS.STATUS)", "23000", 1400)
+        );
+        // JDBC unique violation with unknown constraint name
+        DataIntegrityViolationException unknownUnique = new DataIntegrityViolationException(
+                "unique unknown",
+                new java.sql.SQLException("ORA-00001: unique constraint (LMS.SYS_C009999) violated", "23000", 1)
+        );
+        // Unparseable JDBC message mentioning text without structured constraint syntax
+        DataIntegrityViolationException unparseableMsg = new DataIntegrityViolationException(
+                "unparseable",
+                new java.sql.SQLException("duplicate key uq_enrollments_student_cohort in arbitrary text", "23505", 1)
+        );
+
+        for (DataIntegrityViolationException ex : List.of(checkErr, notNullErr, unknownUnique, unparseableMsg)) {
+            when(enrollmentRepository.saveAndFlush(any(Enrollment.class))).thenThrow(ex);
+            assertThatThrownBy(() -> service.enroll(200L, "student@route.com"))
+                    .isSameAs(ex);
+        }
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void jdbcOracleOra00001ForExactConstraintTranslatesToAlreadyEnrolledWithCause() {
+        when(cohortRepository.findByIdWithCourseAndInstructor(200L)).thenReturn(Optional.of(cohort));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.findByStudentIdAndCohortId(1L, 200L)).thenReturn(Optional.empty());
+        when(enrollmentRepository.countByCohortIdAndStatus(200L, EnrollmentStatus.ACTIVE)).thenReturn(0L);
+
+        DataIntegrityViolationException dive = new DataIntegrityViolationException(
+                "ora-00001",
+                new java.sql.SQLException(
+                        "ORA-00001: unique constraint (\"LMS\".\"UQ_ENROLLMENTS_STUDENT_COHORT\") violated",
+                        "23000",
+                        1
+                )
+        );
+        when(enrollmentRepository.saveAndFlush(any(Enrollment.class))).thenThrow(dive);
+
+        assertThatThrownBy(() -> service.enroll(200L, "student@route.com"))
+                .isInstanceOf(ConflictException.class)
+                .hasCause(dive)
+                .extracting("code").isEqualTo("ALREADY_ENROLLED");
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
     void withdrawByOwnerSetsStatusToWithdrawnWithoutDeleting() {
         Enrollment e = enrollment(50L, student, cohort, EnrollmentStatus.ACTIVE);
         when(enrollmentRepository.findByIdWithStudentAndCohort(50L)).thenReturn(Optional.of(e));
