@@ -243,14 +243,14 @@ See [docs/PHASE_12_1_TESTCONTAINERS.md](docs/PHASE_12_1_TESTCONTAINERS.md) for O
 ## 11. Bonus Features (Phase 12)
 
 - **Implemented:**
-  - **Bonus 7 — Testcontainers (+5 Points):** Real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`, `ddl-auto=validate`) and Redis 7 (`redis:7-alpine`) integration tests for `lms-service` (`OraclePersistenceAndReportIT`, `RedisCacheIntegrationIT`, `FullJourneyTestcontainersIT`) and `notification-service` (`OracleNotificationIT`), running automatically in GitHub Actions.
+  - **Bonus 7 — Testcontainers (+5 Points):** Real Oracle 23ai Free (`gvenzl/oracle-free:23-slim-faststart`, `ddl-auto=validate`) and Redis 7 (`redis:7-alpine`) integration tests for `lms-service` (`OraclePersistenceAndReportIT`, `RedisCacheIntegrationIT`, `FullJourneyTestcontainersIT`, `OracleV2MigrationIT`, `OracleV3MigrationIT`, `LastSeatConcurrencyTestcontainersIT`) and `notification-service` (`OracleNotificationIT`, `OracleNotifyV2MigrationIT`), running automatically in GitHub Actions.
+  - **Bonus 5 — Last-Seat Protection (+5 Points):** `@Version` optimistic locking on `Cohort` (`cohorts.version NUMBER(19) DEFAULT 0 NOT NULL`, `V3__cohort_optimistic_locking_version.sql`) with `LockModeType.OPTIMISTIC_FORCE_INCREMENT` inside `EnrollmentTransactionService` and a non-transactional max-1 retry facade in `EnrollmentService`; proven with 10 concurrent threads on 1 free seat against real Oracle 23ai Free (`1` success, `9` `409 COHORT_FULL`, `1` persisted `ACTIVE` enrollment).
 - **Planned (Upcoming Phase 12 Sub-Phases):**
-  1. Last-Seat Concurrency Protection (`@Version` optimistic locking — Phase 12.2)
-  2. Email Notifications (Spring Mail + MailHog — Phase 12.3)
-  3. AI Assistant (`assistant-service`, port 8082, Spring AI — Phase 12.4)
-  4. Separate Auth Service (`auth-service`, port 8083 — Phase 12.5)
-  5. Refresh Tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout` — Phase 12.6)
-  6. API Gateway (Spring Cloud Gateway — Phase 12.7)
+  1. Email Notifications (Spring Mail + MailHog — Phase 12.3)
+  2. AI Assistant (`assistant-service`, port 8082, Spring AI — Phase 12.4)
+  3. Separate Auth Service (`auth-service`, port 8083 — Phase 12.5)
+  4. Refresh Tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout` — Phase 12.6)
+  5. API Gateway (Spring Cloud Gateway — Phase 12.7)
 
 ## 12. Deployment Status, Cloud Readiness Checklist & Live Demo Guide
 

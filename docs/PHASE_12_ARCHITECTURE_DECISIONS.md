@@ -44,11 +44,11 @@
 ---
 
 ### ADR-04 — `OPTIMISTIC_FORCE_INCREMENT` + Outer Single-Retry Wrapper (Last-Seat)
-- **Status:** `PLANNED — NOT IMPLEMENTED` (Target: **Phase 12.2**; depends on Phase 12.1 Testcontainers)
+- **Status:** `IMPLEMENTED & VERIFIED` (**Phase 12.2**)
 - **Context / Problem:** Enrolling inserts into `enrollments` without modifying `cohorts`, so `@Version` alone would not detect last-seat races.
-- **Chosen Approach:** Add `@Version Long version` on `Cohort`, acquire `LockModeType.OPTIMISTIC_FORCE_INCREMENT` inside `EnrollmentService`, and wrap in an outer non-transactional facade performing **at most 1 automatic retry** on `ObjectOptimisticLockingFailureException`.
+- **Chosen Approach:** Added `@Version @Column(name = "version", nullable = false) Long version` on `Cohort` (`database/init/02-lms-schema.sql` + `database/migrations/V3__cohort_optimistic_locking_version.sql`). Extracted single transactional attempt into `EnrollmentTransactionService.enrollOnce` (`@Transactional`), which calls `entityManager.lock(cohort, LockModeType.OPTIMISTIC_FORCE_INCREMENT)` so competing enrollments on the same `Cohort` version conflict at flush/commit. Kept `EnrollmentService.enroll` strictly non-transactional so that on `ObjectOptimisticLockingFailureException`/`OptimisticLockException`, at most **1 automatic retry** executes in a completely fresh transaction (re-reading cohort, version, and active enrollment count). Retrying inside the original failed transaction is explicitly avoided because a rolled-back persistence context cannot be safely reused.
 - **Alternatives Considered:** Pessimistic `SELECT FOR UPDATE` (rejected: PDF p. 15 explicitly mandates `@Version` optimistic locking + 1 retry); unbounded retry loop (rejected: violates spec & risks livelock).
-- **Validation Criteria:** 10 concurrent threads on 1 free seat in real Oracle Testcontainer (Phase 12.2) → exact 1 `201`, 9 `409 COHORT_FULL`, DB count = 1.
+- **Validation Criteria:** Verified in `LastSeatConcurrencyTestcontainersIT` (10 concurrent threads on 1 free seat in real Oracle 23ai Free → exact 1 success, 9 `409 COHORT_FULL`, DB `ACTIVE` count = 1, 1 `EnrollmentConfirmed` event), `EnrollmentOptimisticRetryTest` (5/5), and `OracleV3MigrationIT` (1/1).
 
 ---
 

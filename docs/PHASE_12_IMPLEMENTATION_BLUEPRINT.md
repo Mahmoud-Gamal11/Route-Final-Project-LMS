@@ -119,8 +119,8 @@
 
 ## D. Phased Execution Roadmap (12.1 – 12.8)
 
-1. **12.1 — Testcontainers (`feature/phase-12.1-testcontainers`):** Real Oracle 23ai + Redis 7 `@SpringBootTest` in Maven & GitHub Actions for existing `lms-service` and `notification-service`.
-2. **12.2 — Last-Seat Protection (`feature/phase-12.2-last-seat-protection`):** `Cohort.version` (`@Version`), `OPTIMISTIC_FORCE_INCREMENT`, outer max-1 retry wrapper, 10-thread concurrency test on real Oracle Testcontainer.
+1. **12.1 — Testcontainers (`COMPLETED`):** Real Oracle 23ai + Redis 7 `@SpringBootTest` in Maven & GitHub Actions for existing `lms-service` and `notification-service`.
+2. **12.2 — Last-Seat Protection (`IMPLEMENTED & VERIFIED` — `feature/phase-12.2-last-seat-protection`):** `Cohort.version` (`@Version`, `V3__cohort_optimistic_locking_version.sql`), `EnrollmentTransactionService.enrollOnce` (`OPTIMISTIC_FORCE_INCREMENT`), non-transactional `EnrollmentService.enroll` max-1 retry wrapper, and 10-thread concurrency test (`LastSeatConcurrencyTestcontainersIT`) + `OracleV3MigrationIT` passing on real Oracle 23ai Free.
 3. **12.3 — Email Notifications (`feature/phase-12.3-email-notifications`):** Spring Mail, async `EmailNotificationSender`, delivery status/retry/dedup, `recipientEmail` on wire, MailHog in Compose.
 4. **12.4 — AI Assistant (`feature/phase-12.4-ai-assistant`):** `assistant-service` (:8082, Spring AI `ChatClient`), atomic Lua rate limiter (10/hr), `Semaphore(5)` parallel `aiFeedbackDraft`, `503 ASSISTANT_UNAVAILABLE`.
 5. **12.5 — Separate Auth Service (`feature/phase-12.5-auth-service`):** `auth-service` (:8083, `AUTH` schema), JWT (`userId`/`fullName`/`role`), safe two-step password migration, `POST /internal/users` + transactional outbox.

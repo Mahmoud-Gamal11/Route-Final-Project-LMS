@@ -17,14 +17,14 @@ Every bonus below uses objective, measurable Pass/Fail criteria. No bonus is mar
 
 ---
 
-### Bonus 5 — Last-Seat Protection (+5 Points) — Phase 12.2
+### Bonus 5 — Last-Seat Protection (+5 Points) — Phase 12.2 (`IMPLEMENTED & VERIFIED`)
 - **Requirement (PDF p. 15):** Prevent concurrent overbooking on the last seat using `@Version` optimistic locking on `Cohort` + 1 automatic retry; prove with 10 simultaneous enrollments on 1 free seat → exactly 1 succeeds.
 - **Dependencies:** Phase 12.1 (real Oracle Testcontainer).
-- **DB / API / Security Impact:** `ALTER TABLE lms.cohorts ADD (version NUMBER(19) DEFAULT 0 NOT NULL)`; existing `POST /api/v1/cohorts/{id}/enrollments` contract & 4-rule order unchanged.
-- **Positive Tests:** Normal enrollment succeeds (`201`) and increments `cohorts.version`; 1 retry succeeds when another non-full seat remains after a version conflict.
-- **Negative / Concurrency Tests:** 10 concurrent threads (`CountDownLatch` barrier) enroll simultaneously into a cohort with `capacity=1` (0 active) on real Oracle → **exactly 1 returns `201 Created`, exactly 9 return `409 COHORT_FULL`, DB `COUNT(*)` of `ACTIVE` enrollments == 1, zero overbooking**. Retry count never exceeds 1.
-- **CI Verification:** 10-thread concurrency IT passes reliably in GitHub Actions against real Oracle Testcontainer.
-- **Definition of Done:** Zero overbooking proven on real Oracle; existing 4 enrollment rule tests pass without regression.
+- **DB / API / Security Impact:** Added `version NUMBER(19) DEFAULT 0 NOT NULL` in `database/init/02-lms-schema.sql` and `database/migrations/V3__cohort_optimistic_locking_version.sql`; added `@Version Long version` on `Cohort`; `EnrollmentTransactionService.enrollOnce` applies `EntityManager.lock(cohort, LockModeType.OPTIMISTIC_FORCE_INCREMENT)` inside `@Transactional`; non-transactional `EnrollmentService.enroll` performs at most 1 automatic retry in a fresh transaction on `ObjectOptimisticLockingFailureException`/`OptimisticLockException`. Existing `POST /api/v1/cohorts/{id}/enrollments` contract & 4-rule order unchanged.
+- **Positive Tests:** `EnrollmentServiceTest`, `EnrollmentOptimisticRetryTest` (5/5), and `LastSeatConcurrencyTestcontainersIT` verify normal enrollment & withdrawn reactivation increment `cohorts.version`, and 1 retry succeeds in a fresh transaction when a seat remains available.
+- **Negative / Concurrency Tests:** `LastSeatConcurrencyTestcontainersIT` runs 10 concurrent threads (`CountDownLatch` barrier) against real Oracle 23ai Free (`capacity=1`, 0 active) → **exact 1 success, exact 9 `409 COHORT_FULL`, DB `ACTIVE` count == 1, 0 duplicates, 1 `EnrollmentConfirmed` notification**. Retry limit test verifies max 2 attempts (1 retry) and 0 notifications on double conflict. `OracleV3MigrationIT` verifies V3 migration preserves existing cohorts with `version = 0` and passes `ddl-auto=validate`.
+- **CI Verification:** Passed in GitHub Actions against real Oracle 23ai Free (`LastSeatConcurrencyTestcontainersIT` 4/4, `OracleV3MigrationIT` 1/1, `lms-service` 330/330 unit + 19/19 ITs).
+- **Definition of Done:** **SATISFIED** — Zero overbooking proven on real Oracle 23ai Free; existing 4 enrollment rule tests pass without regression.
 
 ---
 
