@@ -110,7 +110,9 @@ docker compose stop lms-service notification-service redis  # Safe: stops contai
 > **WARNING — Data Preservation:** Never run `docker compose down -v` unless you intentionally want to delete the `oracle_data` and `redis_data` volumes.
 
 #### Mode 2 — Windows Local Development (When Local Oracle 26ai Already Uses Port 1521)
-If Oracle AI Database 26ai Free is already installed as a Windows service on `localhost:1521/FREEPDB1`, **do not stop or reconfigure your Windows Oracle service** and do not start `docker-compose.yml`'s `oracle-db` container on port `1521` (which would cause a port conflict). Instead:
+If Oracle AI Database 26ai Free is already installed as a Windows service on `localhost:1521/FREEPDB1`, **do not stop or reconfigure your Windows Oracle service** and do not start `docker-compose.yml`'s `oracle-db` container on port `1521` (which would cause a port conflict). You have two safe options:
+- **Full Docker stack with isolated Oracle port (`127.0.0.1:1522`):** Create an untracked `docker-compose.local.yml` override (`ports: !override ["127.0.0.1:1522:1521"]`) as documented in [docs/deployment/LOCAL_DOCKER_SETUP.md](docs/deployment/LOCAL_DOCKER_SETUP.md).
+- **Hybrid local run (Windows Oracle on `1521` + Docker Redis on `6379`):**
 1. Start only Redis via Docker: `docker run -d --name route-lms-redis -p 6379:6379 redis:7-alpine`
 2. Run both Spring Boot services locally against `localhost:1521/FREEPDB1` and `localhost:6379`:
 ```powershell

@@ -5,6 +5,7 @@ target/
 *.war
 *.ear
 *.log
+logs/
 
 # Maven wrapper / local
 .mvn/timing.properties
@@ -22,10 +23,20 @@ target/
 .project
 bin/
 
-# Database local files
+# Database local files & temporary dumps
 *.h2.db
 *.mv.db
+*.dmp
+*.dump
+*.bak
 database/init/Admin.sql
+
+# Local Docker Compose overrides
+docker-compose.local.yml
+docker-compose.override.yml
+docker-compose.*.local.yml
+compose.local.yml
+compose.override.yml
 
 # OS files
 .DS_Store
