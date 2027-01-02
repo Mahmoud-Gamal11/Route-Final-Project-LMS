@@ -19,6 +19,8 @@ import com.route.lms.progress.repository.LessonProgressRepository;
 import com.route.lms.user.entity.Role;
 import com.route.lms.user.entity.User;
 import com.route.lms.user.repository.UserRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,8 +52,10 @@ class EnrollmentServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private LessonProgressRepository lessonProgressRepository;
     @Mock private LessonRepository lessonRepository;
+    @Mock private EntityManager entityManager;
     @Mock private ApplicationEventPublisher eventPublisher;
 
+    private EnrollmentTransactionService transactionService;
     private EnrollmentService service;
     private User student;
     private User otherStudent;
@@ -64,13 +68,20 @@ class EnrollmentServiceTest {
 
     @BeforeEach
     void setUp() {
+        transactionService = new EnrollmentTransactionService(
+                enrollmentRepository,
+                cohortRepository,
+                userRepository,
+                entityManager,
+                eventPublisher
+        );
         service = new EnrollmentService(
+                transactionService,
                 enrollmentRepository,
                 cohortRepository,
                 userRepository,
                 lessonProgressRepository,
-                lessonRepository,
-                eventPublisher
+                lessonRepository
         );
         student = user(1L, "student@route.com", "Ahmed", Role.STUDENT);
         otherStudent = user(2L, "other@route.com", "Omar", Role.STUDENT);
