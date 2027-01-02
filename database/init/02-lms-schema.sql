@@ -71,6 +71,7 @@ CREATE TABLE cohorts (
     end_date    DATE          NOT NULL,
     capacity    NUMBER(10)    NOT NULL,
     status      VARCHAR2(20)  DEFAULT 'OPEN' NOT NULL,
+    version     NUMBER(19)    DEFAULT 0 NOT NULL,
     CONSTRAINT fk_cohorts_course FOREIGN KEY (course_id) REFERENCES courses (id),
     CONSTRAINT chk_cohorts_dates CHECK (end_date > start_date),
     CONSTRAINT chk_cohorts_capacity CHECK (capacity BETWEEN 1 AND 200),
