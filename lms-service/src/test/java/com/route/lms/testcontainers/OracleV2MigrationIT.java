@@ -56,6 +56,10 @@ class OracleV2MigrationIT {
                         MountableFile.forHostPath(resolveRepoFile("database/migrations/V2__constraints_and_boolean_migration.sql")),
                         "/tmp/V2__constraints_and_boolean_migration.sql"
                 )
+                .withCopyFileToContainer(
+                        MountableFile.forHostPath(resolveRepoFile("database/migrations/V3__cohort_optimistic_locking_version.sql")),
+                        "/tmp/V3__cohort_optimistic_locking_version.sql"
+                )
                 .withStartupTimeout(Duration.ofMinutes(3))) {
 
             oracle.start();
@@ -76,12 +80,13 @@ class OracleV2MigrationIT {
                 st.execute("INSERT INTO certificates (id, enrollment_id, verification_code, final_grade) VALUES (1, 1, 'MIG2027A', 88.50)");
             }
 
-            // 2. Execute the actual V2 migration script via sqlplus as SYSDBA
+            // 2. Execute the actual V2 migration script (followed by V3 for current schema ddl-auto=validate) via sqlplus as SYSDBA
             Container.ExecResult execResult = oracle.execInContainer(
                     "sh", "-c",
                     "sqlplus -s \"sys/${ORACLE_PASSWORD}@//localhost:1521/FREEPDB1\" as sysdba <<'EOF'\n"
                             + "WHENEVER SQLERROR EXIT SQL.SQLCODE;\n"
                             + "@/tmp/V2__constraints_and_boolean_migration.sql\n"
+                            + "@/tmp/V3__cohort_optimistic_locking_version.sql\n"
                             + "EXIT;\n"
                             + "EOF"
             );

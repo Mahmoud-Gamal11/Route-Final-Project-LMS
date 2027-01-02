@@ -38,8 +38,8 @@ CI MUST expand **incrementally** as each service is introduced — never add CI 
 
 | Phase | Services Tested in CI | CI Jobs Added / Updated |
 |---|---|---|
-| **12.1 (Testcontainers)** | `lms-service`, `notification-service` ONLY | Add real Oracle 23ai Free + Redis 7 Testcontainers ITs covering **existing** LMS & Notification behavior (`ddl-auto=validate`, `COHORT_REPORT_VIEW`, CLOBs, constraints, transactions, Redis `courses` cache) — no `@Version` dependency |
-| **12.2 (Last-Seat)** | `lms-service`, `notification-service` | Introduce `Cohort` `@Version` + single retry and run the 10-thread concurrency IT against the Oracle Testcontainer established in 12.1 |
+| **12.1 (Testcontainers)** | `lms-service`, `notification-service` ONLY | **COMPLETED** — Real Oracle 23ai Free + Redis 7 Testcontainers ITs covering LMS & Notification (`ddl-auto=validate`, `COHORT_REPORT_VIEW`, CLOBs, constraints, transactions, Redis `courses` cache, full journey) |
+| **12.2 (Last-Seat)** | `lms-service`, `notification-service` | **IMPLEMENTED & VERIFIED** — Added `Cohort.version` (`@Version`, `V3` migration), `OPTIMISTIC_FORCE_INCREMENT` + single outer retry, `LastSeatConcurrencyTestcontainersIT` (10-thread Oracle race) and `OracleV3MigrationIT` passing in CI |
 | **12.3 (Email)** | `lms-service`, `notification-service` | Existing Notification CI runs Spring Mail / SMTP failure-isolation tests |
 | **12.4 (AI Assistant)** | `lms-service`, `notification-service`, **`assistant-service`** | Add `build-assistant-service` job (Maven tests + mocked `ChatClient` + non-root Docker build) |
 | **12.5–12.6 (Auth + Refresh)** | + **`auth-service`** | Add `build-auth-service` job (Maven tests + Oracle `AUTH` Testcontainers + non-root Docker build) |

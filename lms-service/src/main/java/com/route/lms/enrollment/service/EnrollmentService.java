@@ -3,17 +3,14 @@ package com.route.lms.enrollment.service;
 import com.route.lms.cohort.entity.Cohort;
 import com.route.lms.cohort.entity.CohortStatus;
 import com.route.lms.cohort.repository.CohortRepository;
-import com.route.lms.common.exception.BusinessRuleException;
 import com.route.lms.common.exception.ConflictException;
 import com.route.lms.common.exception.ResourceNotFoundException;
 import com.route.lms.common.response.PagedResponse;
-import com.route.lms.course.entity.Course;
 import com.route.lms.enrollment.dto.CohortRosterItemResponse;
 import com.route.lms.enrollment.dto.EnrollmentResponse;
 import com.route.lms.enrollment.dto.MyEnrollmentResponse;
 import com.route.lms.enrollment.entity.Enrollment;
 import com.route.lms.enrollment.entity.EnrollmentStatus;
-import com.route.lms.enrollment.event.EnrollmentConfirmed;
 import com.route.lms.enrollment.repository.EnrollmentRepository;
 import com.route.lms.lesson.repository.LessonRepository;
 import com.route.lms.progress.repository.LessonProgressRepository;
@@ -21,23 +18,21 @@ import com.route.lms.progress.service.LessonProgressService;
 import com.route.lms.user.entity.Role;
 import com.route.lms.user.entity.User;
 import com.route.lms.user.repository.UserRepository;
+import jakarta.persistence.OptimisticLockException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -49,67 +44,33 @@ public class EnrollmentService {
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 50;
 
+    private final EnrollmentTransactionService enrollmentTransactionService;
     private final EnrollmentRepository enrollmentRepository;
     private final CohortRepository cohortRepository;
     private final UserRepository userRepository;
     private final LessonProgressRepository lessonProgressRepository;
     private final LessonRepository lessonRepository;
-    private final ApplicationEventPublisher eventPublisher;
 
-    @Transactional
+    /**
+     * Non-transactional outer enrollment facade. Delegates each attempt to
+     * {@link EnrollmentTransactionService#enrollOnce} so that on an optimistic-locking
+     * conflict, at most ONE retry executes in a completely fresh transaction.
+     */
     public EnrollmentResponse enroll(Long cohortId, String studentEmail) {
-        Cohort cohort = cohortRepository.findByIdWithCourseAndInstructor(cohortId)
-                .orElseThrow(() -> new ResourceNotFoundException("COHORT_NOT_FOUND", "Cohort not found"));
-        User student = loadUserByEmail(studentEmail);
-
-        // Rule 1: Cohort must be OPEN
-        if (cohort.getStatus() != CohortStatus.OPEN) {
-            throw new ConflictException("COHORT_NOT_OPEN", "Cohort is not open for enrollment");
-        }
-
-        // Rule 2: Student must not already have a non-withdrawn enrollment in this cohort
-        Optional<Enrollment> existing = enrollmentRepository.findByStudentIdAndCohortId(student.getId(), cohortId);
-        if (existing.isPresent() && existing.get().getStatus() != EnrollmentStatus.WITHDRAWN) {
-            throw new ConflictException("ALREADY_ENROLLED", "Student is already enrolled in this cohort");
-        }
-
-        // Rule 3: If course has a prerequisite, student must have PASSED a cohort of that prerequisite course
-        Course prerequisite = cohort.getCourse().getPrerequisite();
-        if (prerequisite != null && !enrollmentRepository.existsByStudentIdAndCohortCourseIdAndStatus(
-                student.getId(), prerequisite.getId(), EnrollmentStatus.PASSED)) {
-            throw new BusinessRuleException("PREREQUISITE_NOT_MET", "Prerequisite course has not been passed");
-        }
-
-        // Rule 4: Active enrollments must be less than cohort capacity
-        long activeCount = enrollmentRepository.countByCohortIdAndStatus(cohortId, EnrollmentStatus.ACTIVE);
-        if (activeCount >= cohort.getCapacity()) {
-            throw new ConflictException("COHORT_FULL", "Cohort has reached maximum capacity");
-        }
-
-        Enrollment enrollment = existing.orElseGet(Enrollment::new);
-        enrollment.setStudent(student);
-        enrollment.setCohort(cohort);
-        enrollment.setStatus(EnrollmentStatus.ACTIVE);
-        enrollment.setEnrolledAt(LocalDateTime.now());
-
-        Enrollment saved;
         try {
-            saved = enrollmentRepository.saveAndFlush(enrollment);
-        } catch (DataIntegrityViolationException ex) {
-            throw new ConflictException("ALREADY_ENROLLED", "Student is already enrolled in this cohort");
+            return enrollmentTransactionService.enrollOnce(cohortId, studentEmail);
+        } catch (ObjectOptimisticLockingFailureException | OptimisticLockException firstConflict) {
+            log.warn("Optimistic lock conflict on enrollment attempt 1 for cohortId={}; retrying once in fresh transaction", cohortId);
+            try {
+                return enrollmentTransactionService.enrollOnce(cohortId, studentEmail);
+            } catch (ObjectOptimisticLockingFailureException | OptimisticLockException secondConflict) {
+                log.warn("Optimistic lock conflict persisted on enrollment retry for cohortId={}", cohortId);
+                throw new ConflictException(
+                        "COHORT_FULL",
+                        "Cohort capacity changed concurrently; no seat could be reserved"
+                );
+            }
         }
-
-        eventPublisher.publishEvent(new EnrollmentConfirmed(
-                saved.getId(),
-                student.getId(),
-                student.getFullName(),
-                student.getEmail(),
-                cohort.getId(),
-                cohort.getName(),
-                cohort.getCourse().getTitle()
-        ));
-
-        return toResponse(saved);
     }
 
     @Transactional

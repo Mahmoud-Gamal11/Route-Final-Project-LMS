@@ -44,6 +44,10 @@ public class Cohort {
     @Column(name = "status", nullable = false, length = 20)
     private CohortStatus status = CohortStatus.OPEN;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @OneToMany(mappedBy = "cohort", fetch = FetchType.LAZY)
     private List<Enrollment> enrollments = new ArrayList<>();
 
