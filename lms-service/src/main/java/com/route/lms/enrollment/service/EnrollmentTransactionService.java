@@ -17,11 +17,13 @@ import com.route.lms.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.Optional;
@@ -36,6 +38,8 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class EnrollmentTransactionService {
+
+    private static final String DUPLICATE_ENROLLMENT_CONSTRAINT = "uq_enrollments_student_cohort";
 
     private final EnrollmentRepository enrollmentRepository;
     private final CohortRepository cohortRepository;
@@ -87,7 +91,10 @@ public class EnrollmentTransactionService {
         try {
             saved = enrollmentRepository.saveAndFlush(enrollment);
         } catch (DataIntegrityViolationException ex) {
-            throw new ConflictException("ALREADY_ENROLLED", "Student is already enrolled in this cohort");
+            if (isDuplicateEnrollmentConstraintViolation(ex)) {
+                throw new ConflictException("ALREADY_ENROLLED", "Student is already enrolled in this cohort", ex);
+            }
+            throw ex;
         }
 
         eventPublisher.publishEvent(new EnrollmentConfirmed(
@@ -109,6 +116,33 @@ public class EnrollmentTransactionService {
                 saved.getStatus(),
                 saved.getEnrolledAt()
         );
+    }
+
+    private boolean isDuplicateEnrollmentConstraintViolation(DataIntegrityViolationException ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof ConstraintViolationException cve) {
+                String constraintName = cve.getConstraintName();
+                if (constraintName != null && matchesDuplicateEnrollmentConstraint(constraintName)) {
+                    return true;
+                }
+            }
+            if (current instanceof SQLException sqlEx) {
+                int errorCode = sqlEx.getErrorCode();
+                String sqlState = sqlEx.getSQLState();
+                String message = sqlEx.getMessage();
+                boolean isUniqueViolationCode = errorCode == 1 || "23505".equals(sqlState);
+                if (isUniqueViolationCode && message != null && matchesDuplicateEnrollmentConstraint(message)) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private boolean matchesDuplicateEnrollmentConstraint(String value) {
+        return value.toLowerCase(Locale.ROOT).contains(DUPLICATE_ENROLLMENT_CONSTRAINT);
     }
 
     private User loadUserByEmail(String email) {

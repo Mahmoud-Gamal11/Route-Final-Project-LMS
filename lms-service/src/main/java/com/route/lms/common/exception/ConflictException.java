@@ -11,4 +11,9 @@ public class ConflictException extends RuntimeException {
         super(message);
         this.code = code;
     }
+
+    public ConflictException(String code, String message, Throwable cause) {
+        super(message, cause);
+        this.code = code;
+    }
 }

@@ -21,6 +21,7 @@ import com.route.lms.user.entity.User;
 import com.route.lms.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -205,12 +206,38 @@ class EnrollmentServiceTest {
         when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
         when(enrollmentRepository.findByStudentIdAndCohortId(1L, 200L)).thenReturn(Optional.empty());
         when(enrollmentRepository.countByCohortIdAndStatus(200L, EnrollmentStatus.ACTIVE)).thenReturn(0L);
-        when(enrollmentRepository.saveAndFlush(any(Enrollment.class)))
-                .thenThrow(new DataIntegrityViolationException("uq_enrollments_student_cohort"));
+        ConstraintViolationException cve = new ConstraintViolationException(
+                "unique constraint violated",
+                new java.sql.SQLException("ORA-00001: unique constraint (LMS.UQ_ENROLLMENTS_STUDENT_COHORT) violated", "23000", 1),
+                "LMS.UQ_ENROLLMENTS_STUDENT_COHORT"
+        );
+        DataIntegrityViolationException dive = new DataIntegrityViolationException("duplicate enrollment", cve);
+        when(enrollmentRepository.saveAndFlush(any(Enrollment.class))).thenThrow(dive);
 
         assertThatThrownBy(() -> service.enroll(200L, "student@route.com"))
                 .isInstanceOf(ConflictException.class)
+                .hasCause(dive)
                 .extracting("code").isEqualTo("ALREADY_ENROLLED");
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void unrelatedDataIntegrityViolationIsRethrownAndNotMisreportedAsAlreadyEnrolled() {
+        when(cohortRepository.findByIdWithCourseAndInstructor(200L)).thenReturn(Optional.of(cohort));
+        when(userRepository.findByEmail("student@route.com")).thenReturn(Optional.of(student));
+        when(enrollmentRepository.findByStudentIdAndCohortId(1L, 200L)).thenReturn(Optional.empty());
+        when(enrollmentRepository.countByCohortIdAndStatus(200L, EnrollmentStatus.ACTIVE)).thenReturn(0L);
+        ConstraintViolationException fkCve = new ConstraintViolationException(
+                "foreign key violation",
+                new java.sql.SQLException("ORA-02291: integrity constraint (LMS.FK_ENROLLMENTS_COHORT) violated", "23000", 2291),
+                "LMS.FK_ENROLLMENTS_COHORT"
+        );
+        DataIntegrityViolationException dive = new DataIntegrityViolationException("fk violation", fkCve);
+        when(enrollmentRepository.saveAndFlush(any(Enrollment.class))).thenThrow(dive);
+
+        assertThatThrownBy(() -> service.enroll(200L, "student@route.com"))
+                .isSameAs(dive);
+        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test

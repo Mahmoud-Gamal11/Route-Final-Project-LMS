@@ -123,4 +123,16 @@ class EnrollmentOptimisticRetryTest {
         verify(transactionService, times(1)).enrollOnce(200L, "prereq@route.com");
         verify(transactionService, times(1)).enrollOnce(200L, "full@route.com");
     }
+
+    @Test
+    void unrelatedDataIntegrityViolationIsNeverRetried() {
+        org.springframework.dao.DataIntegrityViolationException fkError =
+                new org.springframework.dao.DataIntegrityViolationException("FK violation");
+        when(transactionService.enrollOnce(200L, "fk@route.com")).thenThrow(fkError);
+
+        assertThatThrownBy(() -> service.enroll(200L, "fk@route.com"))
+                .isSameAs(fkError);
+
+        verify(transactionService, times(1)).enrollOnce(200L, "fk@route.com");
+    }
 }
