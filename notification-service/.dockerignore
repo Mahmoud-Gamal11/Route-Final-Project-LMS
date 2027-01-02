@@ -1,0 +1,53 @@
+# Build outputs (rebuilt cleanly inside the Docker build stage)
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Version control
+.git/
+.gitignore
+.gitattributes
+
+# IDE & editor metadata
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+.run/
+*.iml
+*.ipr
+*.iws
+
+# Logs and temporary files
+*.log
+logs/
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# Local environment & secret files
+.env
+.env.*
+*.pem
+*.key
+
+# Local database files & temporary dumps
+*.h2.db
+*.mv.db
+*.dmp
+*.dump
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Docker files not needed inside the container
+Dockerfile
+.dockerignore
+docker-compose*.yml
